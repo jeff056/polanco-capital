@@ -1,1 +1,26 @@
-{"background_color": "#F7F3EA", "description": "Préstamos claros, sin vueltas. Rápido, claro y con dos papeles.", "display": "standalone", "icons": [{"purpose": "any", "sizes": "1024x1024", "src": "icon.png", "type": "image/png"}, {"purpose": "maskable", "sizes": "1024x1024", "src": "icon.png", "type": "image/png"}], "lang": "es", "name": "Polanco Capital", "orientation": "portrait", "scope": ".", "short_name": "Polanco Capital", "start_url": ".", "theme_color": "#0E3B2E"}
+{
+  "background_color": "#F7F3EA",
+  "description": "Polanco Capital — préstamos claros, sin vueltas.",
+  "display": "standalone",
+  "icons": [
+    {
+      "purpose": "any",
+      "sizes": "1024x1024",
+      "src": "icon.png",
+      "type": "image/png"
+    },
+    {
+      "purpose": "maskable",
+      "sizes": "1024x1024",
+      "src": "icon.png",
+      "type": "image/png"
+    }
+  ],
+  "lang": "es",
+  "name": "Polanco Capital",
+  "orientation": "portrait",
+  "scope": ".",
+  "short_name": "Polanco Capital",
+  "start_url": ".",
+  "theme_color": "#0E3B2E"
+}

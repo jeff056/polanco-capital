@@ -15,11 +15,13 @@
   <!-- Acceso real: Supabase Auth (correo + clave). Sin sesión no hay datos. -->
   <section id="login" class="login">
     <div class="login-card">
-      <img src="logo.png" alt="Polanco Capital" class="login-logo">
-      <div class="brand-formal"><div class="eyebrow">Oficina privada de préstamos</div>
-        <div class="name">Polanco <span>Capital</span></div></div>
-      <p class="tagline">Préstamos claros, sin vueltas. Rápido, claro y con dos papeles.</p>
-      <p class="demo-badge">Acceso restringido · datos reales en la nube</p>
+      <div class="login-brand">
+        <div class="monogram" aria-hidden="true"><span>PC</span></div>
+        <div class="eyebrow">Oficina privada de préstamos</div>
+        <div class="name">Polanco <span>Capital</span></div>
+        <p class="tagline">Préstamos claros, sin vueltas.</p>
+        <div class="brand-rule" aria-hidden="true"></div>
+      </div>
 
       <form id="login-form">
         <h1>Entrar a la oficina</h1>
@@ -31,7 +33,7 @@
         </label>
         <p id="login-error" class="error" role="alert"></p>
         <button id="enter" class="btn primary big" type="submit">Entrar</button>
-        <p class="hint">Mapache y Abismel: cada uno con su correo y su clave. La sesión queda guardada en este móvil.</p>
+        <p class="hint login-hint">Acceso restringido a Mapache y Abismel, cada uno con su correo y su clave. La sesión queda guardada en este móvil.</p>
       </form>
 
       <!-- Invitación / recuperación: crear la clave propia -->
@@ -55,7 +57,7 @@
   <!-- App -->
   <div id="app" class="app hidden">
     <header class="topbar">
-      <div class="brand"><span class="logo-mark">PC↗</span><span class="brand-name">polanco<span>capital</span></span></div>
+      <div class="brand"><span class="logo-mark" aria-hidden="true">PC</span><span class="brand-name">Polanco <span>Capital</span></span></div>
       <button id="user-chip" class="user-chip" title="Cerrar sesión"></button>
     </header>
 

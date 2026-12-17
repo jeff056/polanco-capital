@@ -749,7 +749,7 @@ function receiptDocumentHtml(p, l, c) {
       <div class="role">${role}</div></div>`;
   return `<div class="doc">
     <div class="doc-head">
-      <div class="doc-brand"><b>Polanco</b> Capital <span class="doc-mark">PC↗</span></div>
+      <div class="doc-brand"><span class="doc-mark">PC</span> <b>Polanco</b> Capital</div>
       <div class="doc-slogan">Préstamos claros, sin vueltas.</div>
       <div class="doc-meta"><span>Recibo No.: <b>${esc(p.receipt)}</b></span>
       <span>San Francisco de Macorís, República Dominicana</span>
@@ -810,7 +810,7 @@ function showReceipt(paymentId) {
 function copyReceipt(paymentId) {
   const p = state.payments.find(x => x.id === paymentId);
   const l = loanById(p.loanId); const c = clientById(l.clientId);
-  const text = `polancocapital PC↗\nRecibo ${p.receipt} · ${fmtDate(p.date)}\nRecibido: ${money(p.amount)} de ${c.name}.\nTu saldo pendiente queda en ${money(l.balance + l.interestPending)}. Gracias.`;
+  const text = `Polanco Capital\nRecibo ${p.receipt} · ${fmtDate(p.date)}\nRecibido: ${money(p.amount)} de ${c.name}.\nTu saldo pendiente queda en ${money(l.balance + l.interestPending)}. Gracias.`;
   if (navigator.clipboard) navigator.clipboard.writeText(text).then(() => toast("Recibo copiado"));
   else toast(text);
 }
