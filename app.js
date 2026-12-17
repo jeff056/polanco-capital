@@ -80,6 +80,8 @@ function emptyState() {
 const clientById = id => state.clients.find(c => c.id === id);
 const loanById = id => state.loans.find(l => l.id === id);
 const ownerName = id => (OWNERS[id] && OWNERS[id].name) || "Dueño";
+/* En documentos legales va el nombre real, nunca el apodo. */
+const legalOwnerName = id => ownerName(id) === "Mapache" ? "Jefry Polanco Reyes" : ownerName(id);
 const otherOwnerId = () => Object.keys(OWNERS).find(id => id !== currentUser) || null;
 const cashOf = id => state.cash[id] || { available: 0, personal: 0 };
 
@@ -1137,13 +1139,13 @@ function receiptDocumentHtml(p, l, c) {
       <tr><td><b>Saldo pendiente tras el pago</b></td>
         <td><b>${l && l.status === "saldado" ? money(0) + " · Préstamo saldado" : money(saldo)}</b></td></tr>
       ${l && l.status !== "saldado" ? `<tr><td>Próximo vencimiento</td><td>${fmtDate(l.nextDue)}</td></tr>` : ""}
-      <tr><td>Dueño del capital</td><td>${esc(ownerName(p.owner))}</td></tr>
-      <tr><td>Pago registrado por</td><td>${esc(ownerName(p.registeredBy))}</td></tr>
+      <tr><td>Dueño del capital</td><td>${esc(legalOwnerName(p.owner))}</td></tr>
+      <tr><td>Pago registrado por</td><td>${esc(legalOwnerName(p.registeredBy))}</td></tr>
     </table>
     <p>Este recibo acredita el pago indicado y su reparto entre capital, interés y mora.
     Conserve este documento como comprobante. Gracias por su pago puntual.</p>
     <div class="sign-grid">
-      ${signBlock(ownerName(p.registeredBy), "Recibido por — firma")}
+      ${signBlock(legalOwnerName(p.registeredBy), "Recibido por — firma")}
       ${signBlock(c ? c.name : "", "Cliente — firma")}
     </div>
     <p class="doc-foot">Polanco Capital · Recibo ${esc(p.receipt)} · ${fmtDate(p.date)} ·
@@ -1477,7 +1479,7 @@ function generatePagare(ev) {
     term: Number(f.get("term")), frequency: f.get("frequency"), firstDue: f.get("firstDue"),
     guarantee, guaranteeDetail: (f.get("guaranteeDetail") || "").trim(),
     guarantorName, guarantorCedula: (f.get("guarantorCedula") || "").trim(),
-    ownerName: ownerName(f.get("ownerId")), ownerCedula: (f.get("ownerCedula") || "").trim(),
+    ownerName: legalOwnerName(f.get("ownerId")), ownerCedula: (f.get("ownerCedula") || "").trim(),
     refs: (f.get("refs") || "").trim(), income: (f.get("income") || "").trim(),
     folio: "PC-PAG-" + today().replace(/-/g, "") + "-" + String(Date.now()).slice(-4),
     date: today()
@@ -1535,7 +1537,6 @@ function pagareDocumentHtml(d) {
     una sola deuda activa por cliente y la mora pactada en el contrato-pagaré.</p>
     <div class="sign-grid">
       ${signBlock(d.clientName, d.clientCedula, "Solicitante — firma")}
-      <div class="thumb">Huella dactilar<br>del solicitante</div>
     </div>
     <div class="page-break">— Papel 2 —</div>
     ${head}
@@ -1586,7 +1587,6 @@ function pagareDocumentHtml(d) {
     papeles: solicitud-autorización y este contrato-pagaré.</p>
     <div class="sign-grid">
       ${signBlock(d.clientName, d.clientCedula, "El deudor — firma")}
-      <div class="thumb">Huella dactilar<br>del deudor</div>
       ${d.guarantorName ? signBlock(d.guarantorName, d.guarantorCedula, "Fiador solidario — firma") : ""}
       ${signBlock(d.ownerName, d.ownerCedula, "El acreedor — firma")}
     </div>
