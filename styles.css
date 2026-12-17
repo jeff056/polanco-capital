@@ -163,6 +163,13 @@ td:last-child,th:last-child{text-align:right}
 .doc .sign{border-top:1px solid #111;padding-top:6px;font-size:.85rem}
 .doc .sign .role{font-weight:700;text-transform:uppercase;letter-spacing:.05em;font-size:.74rem;color:#333}
 .doc .thumb{width:74px;height:88px;border:1px solid #111;display:grid;place-items:center;font-size:.68rem;color:#555;text-align:center}
+.doc .doc-mark{color:#0E3B2E;font-size:1rem;vertical-align:super}
+.doc .amount-box{display:flex;justify-content:space-between;align-items:center;border:1.5px solid #111;
+  padding:10px 14px;margin:14px 0;text-transform:uppercase;letter-spacing:.06em;font-size:.82rem}
+.doc .amount-box b{font-size:1.35rem;letter-spacing:0}
+.doc .voided-stamp{border:2.5px solid #8B1E1E;color:#8B1E1E;font-weight:700;text-align:center;
+  letter-spacing:.35em;padding:6px;margin:10px 0;text-transform:uppercase}
+.doc .doc-foot{margin-top:26px;border-top:1px solid #999;padding-top:8px;font-size:.78rem;color:#444;text-align:center}
 .doc .page-break{border-top:1px dashed #999;margin:28px 0 0;padding-top:6px;text-align:center;font-size:.75rem;color:#777}
 
 @media print{
@@ -175,3 +182,11 @@ td:last-child,th:last-child{text-align:right}
   .no-print{display:none!important}
   @page{margin:12mm}
 }
+
+/* Indicador «escribiendo…» del chat vivo */
+.msg.typing .bubble{background:var(--green-bg);border-style:dashed}
+.typing-text{color:var(--muted);font-style:italic;font-size:.92rem}
+.typing-text .dots span{animation:pc-blink 1.2s infinite;opacity:.25}
+.typing-text .dots span:nth-child(2){animation-delay:.2s}
+.typing-text .dots span:nth-child(3){animation-delay:.4s}
+@keyframes pc-blink{0%,100%{opacity:.25}50%{opacity:1}}

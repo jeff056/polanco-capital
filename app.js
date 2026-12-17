@@ -136,7 +136,7 @@ function loadChat() {
   catch (e) { return []; }
 }
 function saveChat() {
-  try { localStorage.setItem("pc_chat_" + currentUser, JSON.stringify(state.chat.slice(-60))); }
+  try { localStorage.setItem("pc_chat_" + currentUser, JSON.stringify(state.chat.filter(m => !m.transient).slice(-60))); }
   catch (e) { /* sin almacenamiento local */ }
 }
 
@@ -350,40 +350,31 @@ function renderCaja() {
 }
 
 const TEAM = [
-  ["L", "Lumen — Gerente General", "Verifico todo y presento los lotes de 8:00 a. m. y 9:00 p. m."],
-  ["V", "Vera — Analista", "Investigo clientes y entrego semáforo verde, amarillo o rojo."],
-  ["N", "Norma — Contratos y pagarés", "Preparo los dos papeles y el contrato-pagaré. Sin firma, no se entrega dinero."],
-  ["R", "Rosa — Cobros", "Recordatorios amables y graduales. Tú nunca persigues a nadie."],
-  ["C", "Clara — Pagos y recibos", "Reparto cada pago: capital, interés y mora. Dos cajas separadas."],
-  ["P", "Pepe — Secretario", "Expediente de cada cliente: datos, referencias, firmas y garantías."]
+  ["L", "Lumen — Gerente General", "Tu mapache informático. Coordino al equipo, verifico todo y te presento los lotes de 8:00 a. m. y 9:00 p. m."],
+  ["V", "Vera — Analista", "Seria y directa: investigo clientes y entrego semáforo verde, amarillo o rojo."],
+  ["N", "Norma — Contratos y pagarés", "Formal y precisa: preparo los dos papeles y el contrato-pagaré. Sin firma, no se entrega dinero."],
+  ["R", "Rosa — Cobros", "Amable y cálida: recordatorios suaves y graduales. Tú nunca persigues a nadie."],
+  ["C", "Clara — Pagos y recibos", "Ordenada, números exactos: reparto cada pago y llevo las dos cajas por separado."],
+  ["P", "Pepe — Secretario", "Servicial: guardo el expediente de cada cliente, referencias, firmas y garantías."]
 ];
 let scrollChatNext = false;
 function teamMessages() {
-  const s = ownerStats(currentUser);
-  const pending = state.approvals.filter(a => a.owner === currentUser && a.status === "pendiente").length;
-  const msgs = [
-    ["L", "Lumen", `${ownerName(currentUser)}: tienes ${money(s.lendable)} disponible para prestar tras la reserva, y ${pending} aprobación(es) en tu lote.`],
-    ["R", "Rosa", s.overdue.length ? `Tienes ${s.overdue.length} atraso(s). Revisa Cobros y aprueba los recordatorios amables.` : "Sin atrasos graves hoy. Los recordatorios van suaves, como acordamos."],
-    ["C", "Clara", `Tu caja: ${money(cashOf(currentUser).available)}. Reserva 10%: ${money(s.reserve)}. Tu parte personal acumulada: ${money(cashOf(currentUser).personal)}.`],
-    ["V", "Vera", "Cliente nuevo empieza en RD$5,000. Desde RD$10,000 pido ver el reporte de crédito en vivo."],
-    ["N", "Norma", "Puedo crear el pagaré ahora mismo: solicitud y autorización más contrato-pagaré, listos para imprimir y firmar. Máximo dos papeles hasta RD$25,000.",
-      false, [["Crear pagaré", "openPagareForm()"]]],
-    ["P", "Pepe", `Tengo ${state.clients.length} expediente(s) guardados. Un cliente no puede deberle a los dos a la vez.`]
-  ];
-  return msgs.concat(state.chat.map(m => m.me
+  return state.chat.map(m => m.me
     ? [(ownerName(currentUser)[0] || "Y").toUpperCase(), ownerName(currentUser), m.text, true]
-    : [(/^[A-Z]$/.test(m.icon || "") ? m.icon : (m.name || "L")[0].toUpperCase()), m.name, m.text, false, m.actions || []]));
+    : [(/^[A-Z]$/.test(m.icon || "") ? m.icon : (m.name || "L")[0].toUpperCase()), m.name, m.text, false, m.actions || []]);
 }
 function renderEquipo() {
   view.innerHTML = `<div class="eyebrow">Polanco Capital · Personal</div><h1>Equipo</h1><hr class="rule">
     <div class="list">${TEAM.map(t => `<div class="item employee"><div class="initial">${t[0]}</div>
       <div class="grow"><span class="title">${t[1]}</span>
       <p class="small muted">${t[2]}</p>
-      ${t[0] === "N" ? `<div class="row"><button class="btn gold small" onclick="openPagareForm()">Crear pagaré</button></div>` : ""}
+      <div class="row"><button class="btn small" onclick="quickChat('Hola ${t[1].split(" —")[0]}')">Hablar con ${t[1].split(" —")[0]}</button>
+      ${t[0] === "N" ? `<button class="btn gold small" onclick="openPagareForm()">Crear pagaré</button>` : ""}</div>
       </div></div>`).join("")}</div>
     <h2>Chat de la oficina</h2>
-    <p class="small muted">Escríbele al equipo como hablarías en la oficina. Por ejemplo: «Norma, crea un pagaré», «¿cómo va mi caja?» o «¿qué cobros tengo hoy?».</p>
+    <p class="small muted">Háblale al equipo como en una oficina de verdad: saluda, conversa o pide trabajo. Por ejemplo: «hola», «Rosa, ¿cómo van los cobros?» o «Norma, crea un pagaré».</p>
     <div class="quick-row">
+      <button class="btn small" onclick="quickChat('Hola equipo')">Saludar al equipo</button>
       <button class="btn small" onclick="quickChat('Norma, crea un pagaré')">Crear un pagaré</button>
       <button class="btn small" onclick="quickChat('¿Cómo va mi caja?')">Mi caja</button>
       <button class="btn small" onclick="quickChat('¿Qué cobros tengo hoy?')">Cobros de hoy</button>
@@ -393,15 +384,23 @@ function renderEquipo() {
       <div class="who">${esc(m[0])}</div><div class="bubble"><div class="name">${esc(m[1])}</div>${esc(m[2])}
       ${m[4] && m[4].length ? `<div class="actions">${m[4].map(a =>
         `<button class="btn primary small" onclick="${a[1]}">${esc(a[0])}</button>`).join("")}</div>` : ""}
-      </div></div>`).join("")}</div>
+      </div></div>`).join("")}
+      ${typingWho ? `<div class="msg typing"><div class="who">${esc(typingWho.icon)}</div>
+        <div class="bubble"><div class="name">${esc(typingWho.name)}</div>
+        <span class="typing-text">escribiendo<span class="dots"><span>.</span><span>.</span><span>.</span></span></span></div></div>` : ""}
+    </div>
     <form class="chat-form" onsubmit="return sendChat(event)">
-      <input id="chat-input" placeholder="Escribe aquí: pagaré, caja, cobros, cliente nuevo…" autocomplete="off">
+      <input id="chat-input" placeholder="Saluda o pide algo: hola, Norma crea un pagaré, mi caja…" autocomplete="off">
       <button class="btn primary">Enviar</button>
     </form>
     ${state.audit.length ? `<h2>Actividad reciente (auditoría)</h2>
     <div class="list">${state.audit.slice(0, 10).map(a => `<div class="item">
       <span class="title">${esc(a.action)}</span>
       <p class="small muted">${esc(ownerName(a.actor))} · ${fmtDate(a.date)}${a.detail ? " · " + esc(a.detail) : ""}</p></div>`).join("")}</div>` : ""}`;
+  if (!welcomeShown) {
+    welcomeShown = true;
+    setTimeout(() => queueReplies(buildWelcomeReplies(chatContext()), true), 400);
+  }
   if (scrollChatNext) {
     scrollChatNext = false;
     requestAnimationFrame(() => {
@@ -739,23 +738,74 @@ async function directPayment(l, amount, s, receipt) {
   await writeAudit(`Registró pago ${money(amount)}`, `${clientById(l.clientId)?.name || ""} · ${receipt}`);
   return ins.data.id;
 }
+/* ---------- Clara: recibo formal imprimible / PDF ---------- */
+function receiptDocumentHtml(p, l, c) {
+  const saldo = l ? l.balance + l.interestPending : 0;
+  const modalidad = !l ? "—" : l.modality === "vieja"
+    ? "Modalidad vieja · sin cuota fija · sin mora"
+    : `Modalidad nueva · plazo ${l.term || "—"} mes(es) · interés ${l.rate}% mensual ${l.method === "fijo" ? "fijo" : "sobre capital restante"}`;
+  const signBlock = (name, role) => `<div class="sign">
+      <div>${esc(name || "________________________")}</div>
+      <div class="role">${role}</div></div>`;
+  return `<div class="doc">
+    <div class="doc-head">
+      <div class="doc-brand"><b>Polanco</b> Capital <span class="doc-mark">PC↗</span></div>
+      <div class="doc-slogan">Préstamos claros, sin vueltas.</div>
+      <div class="doc-meta"><span>Recibo No.: <b>${esc(p.receipt)}</b></span>
+      <span>San Francisco de Macorís, República Dominicana</span>
+      <span>Fecha: <b>${fmtDate(p.date)}</b></span></div>
+    </div>
+    <h2>Recibo de pago</h2>
+    ${p.voided ? `<div class="voided-stamp">ANULADO</div>` : ""}
+    <p>Recibimos de <b>${esc(c ? c.name : "—")}</b>${c && c.phone ? `, teléfono/WhatsApp ${esc(c.phone)}` : ""},
+    la suma de <b>${money(p.amount)}</b> (<b>${esc(montoEnLetras(p.amount))}</b>),
+    por concepto de pago a su préstamo en Polanco Capital.</p>
+    <div class="amount-box"><span>Monto recibido</span><b>${money(p.amount)}</b></div>
+    <h3>Reparto del pago</h3>
+    <table>
+      <tr><th>Concepto</th><th>Monto</th></tr>
+      <tr><td>Capital</td><td>${money(p.capital)}</td></tr>
+      <tr><td>Interés</td><td>${money(p.interest)}</td></tr>
+      <tr><td>Mora</td><td>${money(p.mora)}</td></tr>
+      <tr><td><b>Total recibido</b></td><td><b>${money(p.amount)}</b></td></tr>
+    </table>
+    <h3>Estado del préstamo</h3>
+    <table>
+      <tr><td>Préstamo</td><td>${l ? `Capital original ${money(l.principal)} · ${esc(modalidad)}` : "—"}</td></tr>
+      <tr><td>Saldo de capital pendiente</td><td>${money(l ? l.balance : 0)}</td></tr>
+      <tr><td>Interés pendiente</td><td>${money(l ? l.interestPending : 0)}</td></tr>
+      <tr><td><b>Saldo pendiente tras el pago</b></td>
+        <td><b>${l && l.status === "saldado" ? money(0) + " · Préstamo saldado" : money(saldo)}</b></td></tr>
+      ${l && l.status !== "saldado" ? `<tr><td>Próximo vencimiento</td><td>${fmtDate(l.nextDue)}</td></tr>` : ""}
+      <tr><td>Dueño del capital</td><td>${esc(ownerName(p.owner))}</td></tr>
+      <tr><td>Pago registrado por</td><td>${esc(ownerName(p.registeredBy))}</td></tr>
+    </table>
+    <p>Este recibo acredita el pago indicado y su reparto entre capital, interés y mora.
+    Conserve este documento como comprobante. Gracias por su pago puntual.</p>
+    <div class="sign-grid">
+      ${signBlock(ownerName(p.registeredBy), "Recibido por — firma")}
+      ${signBlock(c ? c.name : "", "Cliente — firma")}
+    </div>
+    <p class="doc-foot">Polanco Capital · Recibo ${esc(p.receipt)} · ${fmtDate(p.date)} ·
+    Préstamos claros, sin vueltas.</p>
+  </div>`;
+}
 function showReceipt(paymentId) {
   const p = state.payments.find(x => x.id === paymentId);
   if (!p) return;
   const l = loanById(p.loanId); const c = l ? clientById(l.clientId) : null;
-  openModal(`<div class="receipt">
-      <div class="r-brand">polanco<span>capital</span> PC↗</div>
-      <p>Recibo ${esc(p.receipt)} · ${fmtDate(p.date)}</p>
-      <p>Recibido de: <b>${esc(c ? c.name : "?")}</b><br>Monto: <b>${money(p.amount)}</b></p>
-      <p>Capital ${money(p.capital)} · Interés ${money(p.interest)} · Mora ${money(p.mora)}<br>
-      Saldo pendiente: <b>${money(l ? l.balance + l.interestPending : 0)}</b></p>
-      <p>Registró: ${esc(ownerName(p.registeredBy))} · Capital de ${esc(ownerName(p.owner))}<br>
-      Préstamos claros, sin vueltas. Gracias.</p>
+  openModal(`<div class="no-print">
+      <div class="eyebrow">Clara · Pagos y recibos</div>
+      <h2>Recibo ${esc(p.receipt)}</h2>
+      <p class="small muted">Recibo formal de Clara. Imprímelo o guárdalo en PDF para entregarlo al cliente,
+      o cópialo para WhatsApp.</p>
+      <div class="row">
+        <button class="btn primary grow" onclick="window.print()">Imprimir / Guardar PDF</button>
+        <button class="btn grow" onclick="copyReceipt('${p.id}')">Copiar para WhatsApp</button>
+        <button class="btn ghost grow" onclick="closeModal()">Cerrar</button>
+      </div>
     </div>
-    <div class="row" style="margin-top:14px">
-      <button class="btn primary grow" onclick="copyReceipt('${p.id}')">Copiar para WhatsApp</button>
-      <button class="btn grow" onclick="closeModal()">Cerrar</button>
-    </div>`);
+    <div class="doc-wrap" id="print-area">${receiptDocumentHtml(p, l, c)}</div>`, true);
 }
 function copyReceipt(paymentId) {
   const p = state.payments.find(x => x.id === paymentId);
@@ -1104,73 +1154,417 @@ function pagareDocumentHtml(d) {
 }
 
 
-function normalizeText(t) {
-  return String(t || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+/* === MOTOR DE CONVERSACIÓN DEL EQUIPO (local, sin API ni costo) ===
+   Funciones puras: reciben texto + contexto con datos reales ya formateados
+   y devuelven respuestas en personaje. Cada empleado tiene voz propia. */
+const EMPLOYEES = {
+  lumen: { icon: "L", name: "Lumen", role: "Gerente General",
+    bio: "Soy Lumen, tu gerente y mapache informático de la oficina. Coordino al equipo, verifico cada número y te presento las aprobaciones en los lotes de 8:00 a. m. y 9:00 p. m. Nada se mueve sin tu sí." },
+  vera: { icon: "V", name: "Vera", role: "Analista",
+    bio: "Soy Vera, la analista. Investigo clientes con su autorización, reviso el reporte de crédito en vivo y entrego semáforo: verde, amarillo o rojo. Recomiendo monto y garantía; quien decide es el dueño del capital." },
+  norma: { icon: "N", name: "Norma", role: "Contratos y pagarés",
+    bio: "Soy Norma, encargada de contratos y pagarés. Preparo los dos papeles con precisión: solicitud y autorización, y contrato-pagaré con monto en letras, cuotas, mora y firmas. Sin firma, no se entrega dinero." },
+  rosa: { icon: "R", name: "Rosa", role: "Cobros",
+    bio: "Soy Rosa, llevo los cobros con cariño y sin presión. Recuerdo fechas, preparo mensajes amables y anoto promesas de pago, para que tú nunca tengas que perseguir a nadie." },
+  clara: { icon: "C", name: "Clara", role: "Pagos y recibos",
+    bio: "Soy Clara, llevo pagos, recibos y las dos cajas, cada una por separado. Cada pago lo reparto exacto: mora, interés y capital, con su recibo numerado." },
+  pepe: { icon: "P", name: "Pepe", role: "Secretario y archivero",
+    bio: "Soy Pepe, el secretario. Guardo el expediente de cada cliente: datos, referencias, autorizaciones, garantías y firmas. Lo que me pidas del archivo, te lo busco." }
+};
+function chatNorm(t) {
+  return String(t || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+    .replace(/[¿?¡!.,;:()"']/g, " ").replace(/\s+/g, " ").trim();
+}
+function pickRot(arr, turn, salt) {
+  const n = arr.length;
+  return arr[(((turn || 0) + (salt || 0)) % n + n) % n];
+}
+function dayPart(hour) {
+  if (hour >= 5 && hour < 12) return "buenos días";
+  if (hour >= 12 && hour < 19) return "buenas tardes";
+  return "buenas noches";
+}
+function addressedEmployee(q) {
+  for (const key of Object.keys(EMPLOYEES)) {
+    if (new RegExp("(^| )" + key + "( |$)").test(q)) return key;
+  }
+  return null;
+}
+function replyOf(key, text, actions, offer) {
+  const e = EMPLOYEES[key];
+  return { icon: e.icon, name: e.name, text, actions: actions || [], offer: offer || null };
+}
+function buildWelcomeReplies(ctx) {
+  const hola = dayPart(ctx.hour);
+  const cap = hola.charAt(0).toUpperCase() + hola.slice(1);
+  return [
+    replyOf("lumen", `${cap}, ${ctx.callName}. La oficina está abierta y el equipo en su puesto. ` +
+      (ctx.pending
+        ? `Tienes ${ctx.pending} aprobación(es) esperando tu sí en el lote.`
+        : "No tienes aprobaciones pendientes en tu lote."),
+      ctx.pending ? [["Revisar aprobaciones", "go('aprobaciones')"]] : []),
+    replyOf("rosa", ctx.dueToday
+      ? `Por cobros: hay ${ctx.dueToday} cobro(s) vencidos o de hoy entre los dos. Te preparo los recordatorios amables; tú tranquilo.`
+      : "Por cobros todo tranquilo: nada vence hoy y no hay atrasos que perseguir."),
+    replyOf("clara", `Tu caja tiene ${ctx.cash}; tras la reserva del 10% puedes prestar ${ctx.lendable}. ` +
+      `Tu parte personal acumulada va en ${ctx.personal}.`),
+    replyOf("pepe", ctx.clients
+      ? `Y yo tengo ${ctx.clients} expediente(s) guardados y ordenados, por si necesitas buscar a alguien.`
+      : "Cuando registres el primer cliente, yo le abro su expediente de una vez.")
+  ];
+}
+function buildChatReplies(rawText, ctx) {
+  const q = chatNorm(rawText);
+  const turn = ctx.turn || 0;
+  const who = addressedEmployee(q);
+  const mem = ctx.memory || {};
+  const done = (replies, topic, offer) => ({ replies, topic: topic || mem.lastTopic || null, offer: offer || null });
+  const hola = dayPart(ctx.hour);
+  const saludoCorto = hola === "buenos días" ? "Buenos días" : hola === "buenas tardes" ? "Buenas tardes" : "Buenas noches";
+
+  /* --- Seguimientos: sí / dale / hazlo ejecutan la oferta anterior --- */
+  if (/^(si|dale|hazlo|ok|okey|vamos|claro|perfecto|de acuerdo|adelante|eso mismo|por favor si)$/.test(q)) {
+    if (mem.lastOffer && mem.lastOffer.action) {
+      const r = replyOf(mem.lastOffer.by || "lumen",
+        pickRot([
+          `Perfecto, ${ctx.callName === "jefe" ? "jefe" : ctx.name}. Lo hago ahora mismo: ${mem.lastOffer.label.toLowerCase()}.`,
+          `Dale, manos a la obra. Te abro eso de una vez.`,
+          `Claro que sí. Un segundo y te lo dejo listo en pantalla.`
+        ], turn, 1));
+      r.executeAction = mem.lastOffer.action;
+      return done([r], mem.lastTopic, null);
+    }
+    return done([replyOf("lumen",
+      `Claro, ${ctx.callName}. ¿Qué hacemos primero: un pagaré con Norma, revisar cobros con Rosa o ver tu caja con Clara?`,
+      [["Crear pagaré", "openPagareForm()"], ["Cobros", "go('cobros')"], ["Mi caja", "go('caja')"]],
+      { label: "Crear pagaré", action: "openPagareForm()", by: "norma" })], "ayuda",
+      { label: "Crear pagaré", action: "openPagareForm()", by: "norma" });
+  }
+  if (/^(no|ahora no|despues|luego|dejalo|mejor no)$/.test(q)) {
+    return done([replyOf(who || "lumen",
+      pickRot([
+        "Sin problema, queda para cuando tú digas. Aquí sigo.",
+        "Entendido, no se toca nada. Tú mandas en el lote.",
+        "Perfecto, lo dejamos en pausa. Avísame cuando quieras seguir."
+      ], turn, 2))], mem.lastTopic, null);
+  }
+
+  /* --- Charla viva --- */
+  const isGreeting = /(^| )(hola|buenas|buenos dias|buenas tardes|buenas noches|saludos|que tal|klk|dime a ver)( |$)/.test(q);
+  const workWords = /(pagare|contrato|papeles|documento|cliente|prestamo|prestar|recibo|pdf|pago|caja|capital|cobr|aprob|mora|reglamento|reglas|expediente)/.test(q);
+  if (isGreeting && !workWords && q.split(" ").length <= 6) {
+    if (who) {
+      const greetings = {
+        lumen: [`${saludoCorto}, ${ctx.callName}. Qué bueno verte por la oficina. El equipo está completo y en orden.`,
+          `¡Hola, ${ctx.callName}! Aquí estoy, husmeando los números como buen mapache. Todo bajo control.`],
+        vera: [`${saludoCorto}, ${ctx.name}. Vera por aquí, lista para evaluar a quien me pongas enfrente.`,
+          `Hola, ${ctx.name}. Directo al grano: si hay un cliente nuevo, yo lo reviso y te doy el semáforo.`],
+        norma: [`${saludoCorto}, ${ctx.name}. Norma a su orden. Si necesita un pagaré o revisar unos papeles, con gusto se lo preparo.`,
+          `Hola, ${ctx.name}. Todo en orden por contratos. ¿Preparamos unos papeles hoy?`],
+        rosa: [`¡Hola, ${ctx.name}! Qué alegría saludarte. Por cobros todo va suave, sin presionar a nadie.`,
+          `${saludoCorto}, ${ctx.name}. Rosa por aquí, con los recordatorios listos y la mejor sonrisa.`],
+        clara: [`${saludoCorto}, ${ctx.name}. Clara reportándose: tu caja tiene ${ctx.cash} y puedes prestar ${ctx.lendable} tras la reserva.`,
+          `Hola, ${ctx.name}. Cuentas claras por aquí: en la calle hay ${ctx.inStreet} de tu capital trabajando.`],
+        pepe: [`¡Hola, ${ctx.name}! Pepe a la orden. Tengo ${ctx.clients} expediente(s) guardados y cada papel en su sitio.`,
+          `${saludoCorto}, ${ctx.name}. Si buscas un dato de un cliente, yo te lo encuentro en el archivo.`]
+      };
+      const replies = [replyOf(who, pickRot(greetings[who], turn, who.length))];
+      if (who !== "lumen") replies.push(replyOf("lumen",
+        ctx.pending
+          ? `Y yo te recuerdo, ${ctx.callName}: ${ctx.pending} aprobación(es) esperan tu sí cuando puedas.`
+          : `Todo tranquilo por gerencia, ${ctx.callName}. Pide lo que necesites.`));
+      return done(replies, "saludo");
+    }
+    const replies = [
+      replyOf("lumen", pickRot([
+        `${saludoCorto}, ${ctx.callName}. Qué bueno que pasaste por la oficina. El equipo completo te saluda.`,
+        `¡Hola, ${ctx.callName}! Aquí estamos todos, cada quien en su puesto.`,
+        `${saludoCorto}, ${ctx.callName}. Oficina abierta, café imaginario servido y números en orden.`
+      ], turn, 3) + (ctx.pending ? ` Tienes ${ctx.pending} aprobación(es) en tu lote.` : " Sin aprobaciones pendientes por ahora.")),
+      replyOf("rosa", ctx.dueToday
+        ? pickRot([`Hola, ${ctx.name}. Hoy hay ${ctx.dueToday} cobro(s) entre los dos; te preparo los mensajitos amables.`,
+                   `¡Hola! Por cobros hoy tocan ${ctx.dueToday}; yo me encargo de recordar suavecito.`], turn, 16)
+        : pickRot([`¡Hola, ${ctx.name}! Cobros al día, nadie tiene que correr.`,
+                   `Hola, hola. Por mi área todo tranquilo hoy.`], turn, 4)),
+      replyOf("clara", pickRot([
+        `Saludos, ${ctx.name}. Tu caja: ${ctx.cash}. Disponible para prestar tras la reserva: ${ctx.lendable}.`,
+        `${saludoCorto}. Clara por aquí: tu parte personal acumulada va en ${ctx.personal}, bien separada de la caja.`
+      ], turn, 5))
+    ];
+    if (turn % 2 === 0) replies.push(replyOf("pepe",
+      `Y Pepe presente, ${ctx.name}: ${ctx.clients} expediente(s) en el archivo, todo guardadito.`));
+    else replies.push(replyOf("norma",
+      `${saludoCorto}, ${ctx.name}. Si hoy toca firmar algo, le preparo los dos papeles en minutos.`));
+    return done(replies, "saludo");
+  }
+  if (/(como estas|como va todo|como te va|que tal tu|y tu como)/.test(q) && !workWords) {
+    const main = who || "lumen";
+    const answers = {
+      lumen: `Muy bien, ${ctx.callName}, gracias por preguntar. La oficina marcha: ${ctx.lendable} disponible para prestar y ${ctx.pending} aprobación(es) en espera. ¿Y tú, cómo amaneciste?`,
+      vera: `Bien, ${ctx.name}, con la lupa puesta. Ningún cliente nuevo se me escapa sin semáforo.`,
+      norma: `Muy bien, gracias. Papeles en orden y la pluma lista para el próximo pagaré.`,
+      rosa: `¡Muy bien, ${ctx.name}! Con buena energía. Los clientes responden mejor cuando uno les habla bonito.`,
+      clara: `Bien y cuadrada, como debe ser. Caja en ${ctx.cash}, reserva apartada y recibos al día.`,
+      pepe: `De lo mejor, ${ctx.name}. Archivo ordenado, expedientes completos. Así da gusto trabajar.`
+    };
+    const replies = [replyOf(main, answers[main])];
+    if (main !== "rosa") replies.push(replyOf("rosa",
+      pickRot([`Y yo feliz de verte por aquí, ${ctx.name}.`, `Por cobros, todo en paz hoy.`], turn, 6)));
+    return done(replies, "charla");
+  }
+  if (/(gracias|muchas gracias|te lo agradezco|mil gracias)/.test(q)) {
+    const main = who || pickRot(["rosa", "lumen", "pepe"], turn, 7);
+    const answers = {
+      lumen: pickRot([`Para eso estamos, ${ctx.callName}. Esto es un equipo y tú eres el dueño de la oficina.`,
+        `Con gusto, ${ctx.callName}. Tú decides, nosotros ejecutamos.`], turn, 8),
+      vera: "A la orden. Un buen semáforo a tiempo ahorra muchos dolores de cabeza.",
+      norma: "Con mucho gusto. Un documento bien hecho hoy evita un problema mañana.",
+      rosa: pickRot([`¡De nada, ${ctx.name}! Para eso estoy, para que cobres sin estrés.`,
+        `Ay, gracias a ti por confiar en nosotros.`], turn, 9),
+      clara: "De nada. Número que entra, número que queda anotado con su recibo.",
+      pepe: "A la orden siempre. Lo que necesites del archivo, me lo pides."
+    };
+    return done([replyOf(main, answers[main])], "charla");
+  }
+  if (/(quien eres|quienes son|como te llamas|presentate|que eres)/.test(q)) {
+    if (who) return done([replyOf(who, EMPLOYEES[who].bio)], "equipo");
+    return done([
+      replyOf("lumen", EMPLOYEES.lumen.bio),
+      replyOf("rosa", "Y somos seis en total: Vera evalúa, Norma hace los papeles, yo cobro suavecito, Clara lleva el dinero y Pepe guarda todo. Pregúntale a cualquiera por su nombre.")
+    ], "equipo");
+  }
+  if (/(estoy cansado|estoy cansada|muy cansado|agotado|sin dormir|no he dormido)/.test(q)) {
+    return done([
+      replyOf("rosa", `Ay, ${ctx.name}, se vale estar cansado. Has estado echando esto pa'lante y eso pesa. Respira, que por cobros yo me encargo de los recordatorios.`),
+      replyOf("lumen", `Escúchame, ${ctx.callName}: la oficina puede esperar al lote. Nada urgente se mueve sin ti, así que descansa tranquilo y lo vemos con la cabeza fría.`)
+    ], "charla");
+  }
+  if (/(estoy preocupado|estoy preocupada|me preocupa|tengo miedo|estresado|estresada|ansioso|ansiosa)/.test(q)) {
+    return done([
+      replyOf("rosa", `Tranquilo, ${ctx.name}, estamos contigo en esto. Paso a paso, sin presionar a nadie y sin presionarte a ti.`),
+      replyOf("lumen", `Mira los números conmigo, ${ctx.callName}: tu caja tiene ${ctx.cash}, la reserva del 10% está apartada y solo prestamos del capital recuperado. El plan está hecho para cuidar tu dinero y tu paz.`)
+    ], "charla");
+  }
+  if (/(cuentame un chiste|un chiste|hazme reir|algo gracioso|broma)/.test(q)) {
+    const main = who || pickRot(["pepe", "lumen", "rosa"], turn, 10);
+    const jokes = {
+      pepe: "¿Por qué el archivero nunca se pierde? Porque siempre tiene todo en su sitio... menos las llaves, esas sí aparecen solas.",
+      lumen: "Dicen que el mapache revisa todo dos veces. Yo reviso los números tres: una por la empresa, una por ti y una por si acaso.",
+      rosa: "Yo cobro tan suavecito que hasta la mora se pone tímida y llega sola, sin que la llamen.",
+      vera: "Mi semáforo favorito es el verde, pero el que más me enseña es el amarillo.",
+      norma: "Un pagaré sin firma es como un paraguas sin tela: se ve bonito, pero no te cubre de nada.",
+      clara: "Mi chiste favorito es que las cuentas no cuadren... no, mentira, eso no me da risa ni en broma."
+    };
+    return done([replyOf(main, jokes[main])], "charla");
+  }
+  if (/(adios|hasta luego|nos vemos|me voy|buenas noches equipo|hasta manana)/.test(q) && !workWords) {
+    return done([
+      replyOf("lumen", `Hasta luego, ${ctx.callName}. La oficina queda en orden y el lote te espera a su hora.`),
+      replyOf("rosa", `Cuídate mucho, ${ctx.name}. Aquí te esperamos con la misma buena vibra.`)
+    ], "charla");
+  }
+  if (/(que haces hoy|como va el dia|resumen del dia|que hay hoy|como va la oficina|estado de la oficina)/.test(q)) {
+    return done(buildWelcomeReplies(ctx).concat([
+      replyOf("vera", "Por mi lado: cliente nuevo empieza en RD$5,000 y desde RD$10,000 reviso el reporte de crédito en vivo antes de recomendar.")
+    ]), "resumen");
+  }
+
+  /* --- Trabajo: cada tema lo atiende su dueño, con relevo si nombran a otro --- */
+  const handoff = (ownerKey, topicLabel) => {
+    if (!who || who === ownerKey) return [];
+    const lines = {
+      lumen: `Eso lo maneja ${EMPLOYEES[ownerKey].name} mejor que yo, ${ctx.callName}. Te lo paso de una vez.`,
+      vera: `Eso no es mi área; ${EMPLOYEES[ownerKey].name} te lo resuelve. Yo sigo con los semáforos.`,
+      norma: `Con gusto le ayudo, pero ${topicLabel} lo atiende ${EMPLOYEES[ownerKey].name}. Se lo paso ahora mismo.`,
+      rosa: `Claro, ${ctx.name}, eso te lo hace ${EMPLOYEES[ownerKey].name} rapidito. ¡${EMPLOYEES[ownerKey].name}, te buscan!`,
+      clara: `Eso sale de mi área de números; ${EMPLOYEES[ownerKey].name} lo tiene. Te lo conecto.`,
+      pepe: `Eso lo guarda otro cajón: ${EMPLOYEES[ownerKey].name} te atiende ahora mismo.`
+    };
+    return [replyOf(who, lines[who])];
+  };
+  const offer = (label, action, by) => ({ label, action, by });
+
+  if (/(pagare|contrato|papeles|documento)/.test(q) || (who === "norma" && /(crea|crear|haz|hacer|prepara|necesito|quiero)/.test(q))) {
+    const o = offer("Crear pagaré", "openPagareForm()", "norma");
+    return done(handoff("norma", "los documentos").concat([
+      replyOf("norma", pickRot([
+        `Claro, ${ctx.name}. Le preparo los dos papeles ahora mismo: solicitud y autorización de verificación, más el contrato-pagaré con monto en letras, tabla de cuotas, mora RD$50 por semana con 3 días de gracia y tope RD$500, garantía y firmas.`,
+        `A su orden. Completa los datos y el pagaré sale listo para imprimir o guardar en PDF y firmar. Máximo dos papeles hasta RD$25,000, como manda el reglamento.`
+      ], turn, 11), [["Crear pagaré", "openPagareForm()"]], o)
+    ]), "pagare", o);
+  }
+  if (/(cliente nuevo|nuevo cliente|registrar cliente|agregar cliente|expediente|archivo|buscar cliente)/.test(q)) {
+    const o = offer("Registrar cliente", "go('clientes');clientForm()", "pepe");
+    return done(handoff("pepe", "los expedientes").concat([
+      replyOf("pepe", `Abro el expediente, ${ctx.name}. Dame nombre, teléfono, dirección y referencias, y queda guardado. Recuerda que un cliente no puede deberle a los dos a la vez; yo vigilo eso.`,
+        [["Registrar cliente", "go('clientes');clientForm()"], ["Ver clientes", "go('clientes')"]], o),
+      replyOf("vera", "Y en cuanto lo registres, yo le marco el semáforo. Cliente nuevo empieza en máximo RD$5,000.")
+    ]), "cliente", o);
+  }
+  if (/(prestamo nuevo|nuevo prestamo|prestar|prestamo|evaluar|semafaro|semaforo|credito)/.test(q)) {
+    const o = offer("Nuevo préstamo", "go('prestamos');loanForm()", "vera");
+    return done(handoff("vera", "la evaluación").concat([
+      replyOf("vera", `Directo: tienes ${ctx.lendable} disponible para prestar tras la reserva del 10%. Escalera de RD$5,000 a RD$25,000 según el cliente pague bien. El préstamo queda pendiente de tu aprobación y Norma prepara los papeles antes de entregar un peso.`,
+        [["Nuevo préstamo", "go('prestamos');loanForm()"], ["Crear pagaré", "openPagareForm()"]], o)
+    ]), "prestamo", o);
+  }
+  if (/(recibo|pdf)/.test(q)) {
+    const o = offer("Ver recibos en Caja", "go('caja')", "clara");
+    return done(handoff("clara", "los recibos").concat([
+      replyOf("clara", "Sí, emito el recibo formal en PDF. Al registrar un pago se abre solo; también puedes ir a Caja, tocar «Ver recibo» y luego «Imprimir / Guardar PDF». Sale con número PC, monto en letras, reparto mora/interés/capital, saldo pendiente y firmas. Y si prefieres, desde ahí lo copias para WhatsApp.",
+        [["Ver recibos en Caja", "go('caja')"], ["Ir a Cobros", "go('cobros')"]], o)
+    ]), "recibo", o);
+  }
+  if (/(registrar pago|me pagaron|pago de|abono)/.test(q) || (who === "clara" && /(pago|pagaron)/.test(q))) {
+    const o = offer("Ir a Cobros", "go('cobros')", "clara");
+    return done(handoff("clara", "los pagos").concat([
+      replyOf("clara", "Perfecto, lo registro repartiendo mora, interés y capital en ese orden, y te genero el recibo numerado en PDF. Elige el préstamo en Cobros y toca «Registrar pago».",
+        [["Ir a Cobros", "go('cobros')"], ["Ver recibos", "go('caja')"]], o)
+    ]), "pago", o);
+  }
+  if (/(mora|atraso|atrasado|vencid|perdonar)/.test(q)) {
+    const o = offer("Ver cobros", "go('cobros')", "rosa");
+    return done(handoff("rosa", "los atrasos").concat([
+      replyOf("rosa", ctx.overdue
+        ? `Hay ${ctx.overdue} atraso(s), ${ctx.name}, pero sin dramas: la mora es suave, RD$50 por semana con 3 días de gracia y tope RD$500, solo en préstamos nuevos, y tú puedes perdonarla. Te preparo los recordatorios amables.`
+        : `Sin atrasos graves, ${ctx.name}. Y recuerda la regla suave: mora RD$50 por semana, 3 días de gracia, tope RD$500, solo modalidad nueva y perdonable por el dueño.`,
+        [["Ver cobros", "go('cobros')"]], o)
+    ]), "mora", o);
+  }
+  if (/(caja|capital|disponible|reserva|personal|ganancia|cuanto tengo|dinero)/.test(q)) {
+    const o = offer("Ver mi caja", "go('caja')", "clara");
+    return done(handoff("clara", "la caja").concat([
+      replyOf("clara", pickRot([
+        `Números exactos, ${ctx.name}: tu caja tiene ${ctx.cash}; la reserva del 10% es ${ctx.reserve}, así que puedes prestar ${ctx.lendable}. En la calle trabajan ${ctx.inStreet} y tu parte personal acumulada es ${ctx.personal}.`,
+        `Claro: caja ${ctx.cash}, disponible para prestar ${ctx.lendable} tras apartar la reserva. Lo personal va aparte, en ${ctx.personal}, como acordamos.`
+      ], turn, 12), [["Ver mi caja", "go('caja')"]], o)
+    ]), "caja", o);
+  }
+  if (/(cobr|vencen|cuota|quien paga|pagos de hoy)/.test(q)) {
+    const o = offer("Ver cobros", "go('cobros')", "rosa");
+    return done(handoff("rosa", "los cobros").concat([
+      replyOf("rosa", ctx.dueToday
+        ? `Hoy hay ${ctx.dueToday} cobro(s) vencidos o de hoy entre los dos, ${ctx.name}. En Cobros están los recordatorios amables listos para copiar, y queda anotado quién registra cada pago.`
+        : pickRot([`Nada vence hoy entre los dos, ${ctx.name}. Cobros al día y clientes tranquilos.`,
+                   `Hoy no toca cobrarle a nadie. Día de paz, como nos gusta.`], turn, 13),
+        [["Ver cobros", "go('cobros')"]], o)
+    ]), "cobros", o);
+  }
+  if (/(aprob|lote|pendiente|mi si|decidir)/.test(q)) {
+    const o = offer("Revisar aprobaciones", "go('aprobaciones')", "lumen");
+    return done(handoff("lumen", "las aprobaciones").concat([
+      replyOf("lumen", ctx.pending
+        ? `Tienes ${ctx.pending} aprobación(es) esperando tu sí, ${ctx.callName}. Las revisamos en lote, 8:00 a. m. y 9:00 p. m., y nada se ejecuta sin la aprobación del dueño del capital.`
+        : `Tu lote está limpio, ${ctx.callName}: ninguna aprobación pendiente. Cuando el equipo prepare algo, te lo presento aquí.`,
+        [["Revisar aprobaciones", "go('aprobaciones')"]], o)
+    ]), "aprobaciones", o);
+  }
+  if (/(reglamento|reglas|regla|tope|escalera|garantia|fiador|notario)/.test(q)) {
+    const o = offer("Ver reglamento", "go('reglamento')", "lumen");
+    return done([
+      replyOf(who || "lumen", "Lo esencial del reglamento: una sola deuda por cliente; escalera de RD$5,000 a RD$25,000; dos papeles sin notario hasta RD$25,000; fiador o garantía desde RD$20,000; garantía real sobre RD$25,000; mora suave de RD$50 por semana; reserva del 10%; interés mitad capital y mitad personal. Todo para cuidar tu dinero y tu paz.",
+        [["Ver reglamento", "go('reglamento')"], ["Crear pagaré", "openPagareForm()"]], o)
+    ], "reglamento", o);
+  }
+  if (/(ayuda|que puedes|que saben|opciones|menu|que hacen|para que sirven)/.test(q)) {
+    const o = offer("Crear pagaré", "openPagareForm()", "norma");
+    return done([
+      replyOf("lumen", `Esto hace tu oficina, ${ctx.callName}: Vera evalúa clientes con semáforo, Norma crea pagarés y los dos papeles, Rosa lleva cobros sin presión, Clara registra pagos, recibos en PDF y tu caja, Pepe guarda los expedientes, y yo coordino y te presento las aprobaciones. Háblanos como en una oficina de verdad, hasta para saludar.`,
+        [["Crear pagaré", "openPagareForm()"], ["Nuevo cliente", "go('clientes');clientForm()"],
+         ["Mi caja", "go('caja')"], ["Cobros", "go('cobros')"]], o),
+      replyOf("rosa", "Y si solo quieres conversar un rato, también estamos. Para eso es un equipo.")
+    ], "ayuda", o);
+  }
+  if (who) {
+    const lines = {
+      lumen: `Te escucho, ${ctx.callName}. Cuéntame un poco más y lo resolvemos: ¿es de dinero, de un cliente o de papeles?`,
+      vera: `Dime el caso completo, ${ctx.name}, y te doy mi veredicto con semáforo incluido.`,
+      norma: `Le escucho, ${ctx.name}. Si es de documentos, firmas o garantías, yo me encargo; cuénteme el detalle.`,
+      rosa: `Cuéntame, ${ctx.name}, que yo te ayudo. Si es de un cobro o un cliente, lo vemos suavecito.`,
+      clara: `Dime el número o el pago que buscas, ${ctx.name}, y te lo cuadro exacto.`,
+      pepe: `A la orden, ${ctx.name}. Si es buscar un expediente o guardar un papel, dime de quién y lo encuentro.`
+    };
+    return done([replyOf(who, lines[who],
+      [["Crear pagaré", "openPagareForm()"], ["Mi caja", "go('caja')"], ["Cobros", "go('cobros')"]])], "charla");
+  }
+  /* --- Nada entendido: en personaje, con gracia y opciones concretas --- */
+  const main = pickRot(["lumen", "pepe", "rosa"], turn, 14);
+  const lines = {
+    lumen: pickRot([
+      `Esa no la agarré completa, ${ctx.callName}, y mira que husmeo bien. ¿Me lo dices de otra forma? Puedo con pagarés, caja, cobros, clientes o aprobaciones.`,
+      `Hmm, eso se me escapó entre los papeles. Prueba con «Norma, crea un pagaré», «¿cómo va mi caja?» o pregúntale a alguien por su nombre.`
+    ], turn, 15),
+    pepe: `Eso no lo tengo en ningún expediente, ${ctx.name}. Pero si me pides un cliente, un papel o un dato, te lo busco de una vez.`,
+    rosa: `Ay, ${ctx.name}, esa no la entendí bien, pero no te preocupes: dime si es de cobros, de un cliente o de dinero y te ayudo con gusto.`
+  };
+  return done([replyOf(main, lines[main],
+    [["Crear pagaré", "openPagareForm()"], ["Ver mi caja", "go('caja')"],
+     ["Cobros de hoy", "go('cobros')"], ["Ayuda", "quickChat('¿Qué puedes hacer?')"]])], "charla");
+}
+/* === FIN MOTOR DE CONVERSACIÓN === */
+
+/* ---------- Chat vivo del equipo ---------- */
+let chatMemory = { lastTopic: null, lastOffer: null };
+let typingWho = null;        // { icon, name } mientras un empleado «escribe»
+let chatQueue = Promise.resolve();
+let welcomeShown = false;    // bienvenida del equipo, una vez por sesión
+
+function chatContext() {
+  const s = ownerStats(currentUser);
+  const fullName = ownerName(currentUser);
+  const firstName = fullName.split(" ")[0];
+  return {
+    name: firstName,
+    callName: firstName === "Mapache" ? "jefe" : firstName,
+    hour: new Date().getHours(),
+    turn: state.chat.length,
+    pending: state.approvals.filter(a => a.owner === currentUser && a.status === "pendiente").length,
+    overdue: s.overdue.length,
+    dueToday: state.loans.filter(l => l.status === "activo" && daysBetween(l.nextDue, today()) >= 0).length,
+    clients: state.clients.length,
+    activeLoans: s.loans.length,
+    cash: money(cashOf(currentUser).available),
+    lendable: money(s.lendable),
+    reserve: money(s.reserve),
+    personal: money(cashOf(currentUser).personal),
+    inStreet: money(s.inStreet),
+    memory: chatMemory
+  };
+}
+function queueReplies(replies, transient) {
+  chatQueue = chatQueue.then(async () => {
+    for (const r of replies) {
+      typingWho = { icon: r.icon, name: r.name };
+      scrollChatNext = true;
+      if (tab === "equipo") renderEquipo();
+      await new Promise(res => setTimeout(res, 650 + Math.min(700, r.text.length * 4)));
+      typingWho = null;
+      state.chat.push({ icon: r.icon, name: r.name, text: r.text,
+        actions: r.actions || [], transient: !!transient });
+      saveChat();
+      scrollChatNext = true;
+      if (tab === "equipo") renderEquipo();
+      if (r.executeAction) {
+        await new Promise(res => setTimeout(res, 350));
+        try { Function(r.executeAction)(); } catch (e) { console.warn("acción del chat:", e); }
+      }
+    }
+  });
+  return chatQueue;
 }
 function sendChat(ev) {
   ev.preventDefault();
   const input = document.getElementById("chat-input");
   const text = input ? input.value.trim() : "";
   if (!text) return false;
+  if (input) input.value = "";
   state.chat.push({ me: true, text });
-  const q = normalizeText(text);
-  const s = ownerStats(currentUser);
-  const pending = state.approvals.filter(a => a.owner === currentUser && a.status === "pendiente").length;
-  const dueToday = state.loans.filter(l => l.status === "activo" && daysBetween(l.nextDue, today()) >= 0);
-  let reply = ["L", "Lumen",
-    "Anotado. Puedo ayudarte con pagarés, clientes, préstamos, pagos, caja, cobros, aprobaciones o el reglamento. Escribe «ayuda» y te muestro todo.",
-    [["Crear pagaré", "openPagareForm()"], ["Ver mi caja", "go('caja')"], ["Ver cobros", "go('cobros')"]]];
-  if (/(pagare|contrato|papeles|documento|norma)/.test(q))
-    reply = ["N", "Norma",
-      "Claro. Te preparo los dos papeles ahora mismo: solicitud y autorización de verificación, más el contrato-pagaré con monto en letras, tabla de cuotas, mora RD$50 por semana con 3 días de gracia y tope RD$500, garantía y firmas. Completa los datos y lo imprimes o guardas en PDF para firmar.",
-      [["Crear pagaré", "openPagareForm()"]]];
-  else if (/(cliente nuevo|nuevo cliente|registrar cliente|agregar cliente|expediente)/.test(q))
-    reply = ["P", "Pepe",
-      "Abro el expediente. Recuerda: cliente nuevo empieza en máximo RD$5,000 y Vera marca su semáforo; desde RD$10,000 se revisa el reporte de crédito en vivo.",
-      [["Registrar cliente", "go('clientes');clientForm()"], ["Ver clientes", "go('clientes')"]]];
-  else if (/(prestamo nuevo|nuevo prestamo|prestar|prestamo)/.test(q))
-    reply = ["V", "Vera",
-      `Para prestar tienes ${money(s.lendable)} disponible tras la reserva del 10%. Escalera: cliente nuevo RD$5,000 hasta RD$25,000 según pague bien. El préstamo queda pendiente de tu aprobación y Norma prepara los papeles.`,
-      [["Nuevo préstamo", "go('prestamos');loanForm()"], ["Crear pagaré", "openPagareForm()"]]];
-  else if (/(pago|recibo|clara|cobrar pago|registrar pago)/.test(q))
-    reply = ["C", "Clara",
-      "Registro el pago repartiendo mora, interés y capital, y genero el recibo numerado. Elige el préstamo en Cobros y toca «Registrar pago».",
-      [["Ir a Cobros", "go('cobros')"], ["Ver recibos", "go('caja')"]]];
-  else if (/(mora|atraso|atrasado|vencid)/.test(q))
-    reply = ["R", "Rosa", s.overdue.length
-      ? `Tienes ${s.overdue.length} atraso(s). La mora es RD$50 por semana, con 3 días de gracia y tope RD$500 por cuota, solo en préstamos nuevos, y el dueño puede perdonarla. En Cobros están los recordatorios amables preparados.`
-      : "Sin atrasos graves. Recuerda la regla: mora RD$50 por semana, 3 días de gracia, tope RD$500, solo modalidad nueva y perdonable por el dueño.",
-      [["Ver cobros", "go('cobros')"]]];
-  else if (/(caja|capital|disponible|reserva|personal|ganancia)/.test(q))
-    reply = ["C", "Clara",
-      `Tu caja tiene ${money(cashOf(currentUser).available)}; tras la reserva del 10% (${money(s.reserve)}) puedes prestar ${money(s.lendable)}. En la calle: ${money(s.inStreet)}. Tu parte personal acumulada: ${money(cashOf(currentUser).personal)}.`,
-      [["Ver mi caja", "go('caja')"]]];
-  else if (/(cobr|hoy|vencen|cuota)/.test(q))
-    reply = ["R", "Rosa", dueToday.length
-      ? `Hay ${dueToday.length} cobro(s) vencidos o de hoy entre los dos. En Cobros puedes registrar pagos y copiar los recordatorios amables; queda anotado quién registró cada pago.`
-      : "Nada vence hoy entre los dos. Cobros al día.",
-      [["Ver cobros", "go('cobros')"]]];
-  else if (/(aprob|lote|pendiente)/.test(q))
-    reply = ["L", "Lumen",
-      `Tienes ${pending} aprobación(es) esperando tu sí. Los lotes se revisan a las 8:00 a. m. y 9:00 p. m.; nada se ejecuta sin la aprobación del dueño del capital.`,
-      [["Revisar aprobaciones", "go('aprobaciones')"]]];
-  else if (/(reglamento|reglas|regla|tope|escalera|garantia|fiador)/.test(q))
-    reply = ["L", "Lumen",
-      "Lo esencial: una sola deuda por cliente; escalera RD$5,000 a RD$25,000; dos papeles sin notario hasta RD$25,000; fiador o garantía desde RD$20,000; garantía real sobre RD$25,000; mora suave RD$50/semana; reserva 10%; interés mitad capital, mitad personal.",
-      [["Ver reglamento", "go('reglamento')"], ["Crear pagaré", "openPagareForm()"]]];
-  else if (/(ayuda|que puedes|qué puedes|opciones|menu|menú)/.test(q))
-    reply = ["L", "Lumen",
-      "Esto hace la oficina: Norma crea pagarés y los dos papeles; Pepe registra clientes; Vera evalúa y marca semáforo; Rosa lleva cobros y recordatorios; Clara registra pagos, recibos y tu caja; yo verifico y presento tus aprobaciones. Pídeme cualquiera por su nombre.",
-      [["Crear pagaré", "openPagareForm()"], ["Nuevo cliente", "go('clientes');clientForm()"],
-       ["Mi caja", "go('caja')"], ["Cobros", "go('cobros')"]]];
-  else if (/^(hola|buenas|buenos dias|buenas tardes|buenas noches|saludos)\b/.test(q))
-    reply = ["L", "Lumen",
-      `Hola, ${ownerName(currentUser)}. La oficina está en orden: ${money(s.lendable)} disponible para prestar, ${pending} aprobación(es) en tu lote y ${s.overdue.length} atraso(s). ¿Creamos un pagaré, revisamos cobros o vemos tu caja?`,
-      [["Crear pagaré", "openPagareForm()"], ["Cobros", "go('cobros')"], ["Mi caja", "go('caja')"]]];
-  state.chat.push({ icon: reply[0], name: reply[1], text: reply[2], actions: reply[3] || [] });
   saveChat();
   scrollChatNext = true;
   renderEquipo();
+  const result = buildChatReplies(text, chatContext());
+  chatMemory = { lastTopic: result.topic, lastOffer: result.offer };
+  queueReplies(result.replies);
   return false;
 }
 
@@ -1211,7 +1605,8 @@ async function enterApp(user) {
 }
 async function signOut() {
   try { await sb.auth.signOut(); } catch (e) { /* sesión local se limpia igual */ }
-  state = emptyState(); OWNERS = {};
+  state = emptyState(); OWNERS = {}; welcomeShown = false; typingWho = null;
+  chatMemory = { lastTopic: null, lastOffer: null };
   showLogin("");
   toast("Sesión cerrada. Hasta el próximo lote.");
 }

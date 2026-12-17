@@ -1,6 +1,6 @@
 /* Service worker básico — cachea el cascarón de la app para abrir sin conexión.
    Los datos reales vivirán en Supabase; nunca se cachean respuestas de la API. */
-const CACHE = "polancocapital-v3";
+const CACHE = "polancocapital-v5";
 const ASSETS = ["./", "index.html", "styles.css", "app.js", "config.js", "manifest.json", "icon.png", "logo.png"];
 
 self.addEventListener("install", event => {
