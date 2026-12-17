@@ -1678,6 +1678,33 @@ document.getElementById("modal").addEventListener("click", e => { if (e.target.i
   });
 })();
 
+/* Service worker con actualización controlada: si se publica una versión
+   nueva, toma control (skipWaiting + clients.claim en sw.js) y la página se
+   recarga UNA sola vez para mostrar el diseño nuevo, sin bucles. */
 if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {
-  navigator.serviceWorker.register("sw.js").catch(() => {});
+  let swReloading = false;
+  navigator.serviceWorker.addEventListener("controllerchange", () => {
+    if (swReloading) return;
+    // Primera instalación: no había controlador anterior, no hace falta recargar.
+    if (!sessionStorage.getItem("pc_sw_controlled")) {
+      sessionStorage.setItem("pc_sw_controlled", "1");
+      return;
+    }
+    if (sessionStorage.getItem("pc_sw_reloaded")) return;
+    sessionStorage.setItem("pc_sw_reloaded", "1");
+    swReloading = true;
+    location.reload();
+  });
+  if (navigator.serviceWorker.controller) {
+    sessionStorage.setItem("pc_sw_controlled", "1");
+  }
+  navigator.serviceWorker.register("sw.js", { updateViaCache: "none" })
+    .then(reg => {
+      // Revisar si hay versión nueva al abrir y cada vez que la app vuelve al frente.
+      reg.update().catch(() => {});
+      document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "visible") reg.update().catch(() => {});
+      });
+    })
+    .catch(() => {});
 }
