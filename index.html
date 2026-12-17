@@ -3,9 +3,9 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#0B0F14">
+  <meta name="theme-color" content="#0E3B2E">
   <meta name="description" content="Polanco Capital — préstamos claros, sin vueltas.">
-  <title>polancocapital</title>
+  <title>Polanco Capital — Oficina</title>
   <link rel="manifest" href="manifest.json">
   <link rel="icon" href="icon.png">
   <link rel="apple-touch-icon" href="icon.png">
@@ -15,9 +15,11 @@
   <!-- Acceso real: Supabase Auth (correo + clave). Sin sesión no hay datos. -->
   <section id="login" class="login">
     <div class="login-card">
-      <img src="logo.png" alt="polancocapital" class="login-logo">
-      <p class="tagline">Rápido, claro y con dos papeles.</p>
-      <p class="demo-badge live">FASE 2 · DATOS REALES EN LA NUBE — cada dueño entra con su correo</p>
+      <img src="logo.png" alt="Polanco Capital" class="login-logo">
+      <div class="brand-formal"><div class="eyebrow">Oficina privada de préstamos</div>
+        <div class="name">Polanco <span>Capital</span></div></div>
+      <p class="tagline">Préstamos claros, sin vueltas. Rápido, claro y con dos papeles.</p>
+      <p class="demo-badge">Acceso restringido · datos reales en la nube</p>
 
       <form id="login-form">
         <h1>Entrar a la oficina</h1>
@@ -46,7 +48,7 @@
         <button class="btn primary big" type="submit">Guardar clave y entrar</button>
       </form>
 
-      <p id="login-loading" class="hint hidden">Conectando con la oficina… 🦝</p>
+      <p id="login-loading" class="hint hidden">Conectando con la oficina…</p>
     </div>
   </section>
 
@@ -60,14 +62,14 @@
     <main id="view" class="view" aria-live="polite"></main>
 
     <nav class="tabbar" aria-label="Pantallas">
-      <button data-tab="oficina" class="tab active"><span>🏢</span>Oficina</button>
-      <button data-tab="aprobaciones" class="tab"><span>✅</span>Aprobar<i id="badge-aprob" class="badge hidden"></i></button>
-      <button data-tab="clientes" class="tab"><span>🗂️</span>Clientes</button>
-      <button data-tab="prestamos" class="tab"><span>💸</span>Préstamos</button>
-      <button data-tab="cobros" class="tab"><span>📅</span>Cobros</button>
-      <button data-tab="caja" class="tab"><span>🧾</span>Caja</button>
-      <button data-tab="equipo" class="tab"><span>🦝</span>Equipo</button>
-      <button data-tab="reglamento" class="tab"><span>📜</span>Reglas</button>
+      <button data-tab="oficina" class="tab active"><span class="tab-initial">O</span>Oficina</button>
+      <button data-tab="aprobaciones" class="tab"><span class="tab-initial">A</span>Aprobar<i id="badge-aprob" class="badge hidden"></i></button>
+      <button data-tab="clientes" class="tab"><span class="tab-initial">C</span>Clientes</button>
+      <button data-tab="prestamos" class="tab"><span class="tab-initial">P</span>Préstamos</button>
+      <button data-tab="cobros" class="tab"><span class="tab-initial">R</span>Cobros</button>
+      <button data-tab="caja" class="tab"><span class="tab-initial">J</span>Caja</button>
+      <button data-tab="equipo" class="tab"><span class="tab-initial">E</span>Equipo</button>
+      <button data-tab="reglamento" class="tab"><span class="tab-initial">§</span>Reglas</button>
     </nav>
   </div>
 

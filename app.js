@@ -52,7 +52,8 @@ function toast(msg) {
   clearTimeout(toast._t);
   toast._t = setTimeout(() => el.classList.add("hidden"), 4200);
 }
-function openModal(html) {
+function openModal(html, wide) {
+  document.querySelector(".modal-card").classList.toggle("wide", !!wide);
   document.getElementById("modal-body").innerHTML = html;
   document.getElementById("modal").classList.remove("hidden");
 }
@@ -185,7 +186,7 @@ function nextReceipt() {
 /* ---------- Vistas ---------- */
 const view = document.getElementById("view");
 function trafficPill(t) {
-  const map = { verde: ["green", "🟢 Verde"], amarillo: ["amber", "🟡 Amarillo"], rojo: ["red", "🔴 Rojo"] };
+  const map = { verde: ["green", "Verde"], amarillo: ["amber", "Amarillo"], rojo: ["red", "Rojo"] };
   const m = map[t] || map.amarillo;
   return `<span class="pill ${m[0]}">${m[1]}</span>`;
 }
@@ -221,7 +222,7 @@ function renderOficina() {
   const pending = state.approvals.filter(a => a.owner === currentUser && a.status === "pendiente").length;
   const dueToday = state.loans.filter(l => l.status === "activo" && daysBetween(l.nextDue, today()) >= 0);
   view.innerHTML = `
-    <h1>Oficina de ${esc(ownerName(currentUser))} 🦝</h1>
+    <div class="eyebrow">Polanco Capital · Oficina</div><h1>Oficina de ${esc(ownerName(currentUser))}</h1><hr class="rule">
     <p class="muted small">Lumen, gerente general: «Esto es lo tuyo.${other ? ` Lo de ${esc(ownerName(other))} va en su caja; en Cobros se ayudan.` : ""}»</p>
     <div class="kpis">
       <div class="kpi"><div class="label">Capital en la calle (tuyo)</div><div class="value">${money(s.inStreet)}</div><div class="sub">${s.loans.length} préstamo(s) activo(s)</div></div>
@@ -229,17 +230,17 @@ function renderOficina() {
       <div class="kpi"><div class="label">Capital recuperado</div><div class="value">${money(s.capitalRecovered)}</div><div class="sub">Vuelve completo a tu empresa</div></div>
       <div class="kpi"><div class="label">Interés cobrado</div><div class="value">${money(s.interestCollected)}</div><div class="sub">Mitad capital · mitad personal (${money(cashOf(currentUser).personal)})</div></div>
     </div>
-    ${pending ? `<div class="card alert"><b>✅ ${pending} aprobación(es) esperando tu sí</b>
+    ${pending ? `<div class="card alert"><b>${pending} aprobación(es) esperando tu sí</b>
       <p class="small muted">Lotes 8:00 a. m. y 9:00 p. m. Nada se ejecuta sin tu aprobación.</p>
       <button class="btn primary small" onclick="go('aprobaciones')">Revisar lote</button></div>` : ""}
-    ${s.overdue.length ? `<div class="card alert"><b>⚠️ ${s.overdue.length} atraso(s) tuyo(s)</b>
+    ${s.overdue.length ? `<div class="card alert"><b>${s.overdue.length} atraso(s) tuyo(s)</b>
       <p class="small muted">Rosa preparó recordatorios amables. Sin presión tuya.</p>
       <button class="btn small" onclick="go('cobros')">Ver cobros</button></div>` : ""}
     <h2>Cobros de hoy y vencidos (los dos, para ayudarse)</h2>
-    <div class="list">${dueToday.length ? dueToday.map(l => loanCard(l, true)).join("") : `<div class="empty">Nada vence hoy. Paz mental. 🌿</div>`}</div>
+    <div class="list">${dueToday.length ? dueToday.map(l => loanCard(l, true)).join("") : `<div class="empty">Nada vence hoy. Paz mental.</div>`}</div>
     ${other ? `<div class="card"><b>La otra caja, en resumen</b>
       <p class="small muted">${esc(ownerName(other))}: ${money(ownerStats(other).inStreet)} en la calle · ${ownerStats(other).loans.length} activo(s). Su detalle de ganancias es solo suyo.</p></div>` : ""}
-    <div class="row"><button class="btn small" onclick="refresh()">↻ Actualizar datos</button></div>
+    <div class="row"><button class="btn small" onclick="refresh()">Actualizar datos</button></div>
     <p class="small muted">Datos reales sincronizados entre los dos móviles vía Supabase.</p>`;
 }
 
@@ -247,7 +248,7 @@ function renderAprobaciones() {
   const mine = state.approvals.filter(a => a.owner === currentUser);
   const pending = mine.filter(a => a.status === "pendiente");
   const done = mine.filter(a => a.status !== "pendiente").slice(0, 8);
-  view.innerHTML = `<h1>Aprobaciones de ${esc(ownerName(currentUser))}</h1>
+  view.innerHTML = `<div class="eyebrow">Lote de decisión</div><h1>Aprobaciones de ${esc(ownerName(currentUser))}</h1>
     <p class="muted small">Lotes 8:00 a. m. y 9:00 p. m. Cada tarjeta: quién preparó, qué verificó Lumen. Solo apruebas lo de tu capital.</p>
     <div class="list">${pending.length ? pending.map(a => `<div class="item">
       <div class="row between"><span class="title">${esc(a.title)}</span><span class="pill amber">Pendiente</span></div>
@@ -257,14 +258,14 @@ function renderAprobaciones() {
         <button class="btn primary small" onclick="decideApproval('${a.id}','aprobada')">Aprobar</button>
         <button class="btn danger small" onclick="decideApproval('${a.id}','rechazada')">Rechazar</button>
         <button class="btn ghost small" onclick="decideApproval('${a.id}','cambiar')">Cambiar</button>
-      </div></div>`).join("") : `<div class="empty">Lote vacío. Nada espera tu sí. ✅</div>`}</div>
+      </div></div>`).join("") : `<div class="empty">Lote vacío. Nada espera tu sí.</div>`}</div>
     ${done.length ? `<h2>Historial reciente</h2><div class="list">${done.map(a => `<div class="item">
       <span class="title">${esc(a.title)}</span> <span class="pill ${a.status === "aprobada" ? "green" : a.status === "cambiar" ? "amber" : "red"}">${esc(a.status)}</span>
       <p class="small muted">${fmtDate(a.date)} · preparó ${esc(a.preparedBy)}</p></div>`).join("")}</div>` : ""}`;
 }
 
 function renderClientes() {
-  view.innerHTML = `<div class="row between"><h1>Clientes</h1>
+  view.innerHTML = `<div class="eyebrow">Expedientes · Pepe y Vera</div><div class="row between"><h1>Clientes</h1>
     <button class="btn primary small" onclick="clientForm()">+ Cliente</button></div>
     <p class="muted small">Expediente de Pepe · semáforo de Vera · escalera de confianza. Historial compartido entre los dos.</p>
     <div class="list">${state.clients.length ? state.clients.map(c => {
@@ -275,15 +276,17 @@ function renderClientes() {
         <p class="small">Escalera: límite <b>${money(clientLimit(c))}</b> · préstamos saldados: ${c.completed || 0}
         ${active ? `<br><span class="amber">Deuda ${esc(active.status)} con ${esc(ownerName(active.owner))}: ${money(active.balance)} — no puede deberle al otro.</span>` : `<br><span class="green">Sin deuda activa.</span>`}</p>
         <div class="row"><button class="btn small" onclick="loanForm('${c.id}')">Nuevo préstamo</button></div>
-      </div>`; }).join("") : `<div class="empty">Aún no hay clientes. Pepe abre el primer expediente con «+ Cliente». 🗂️</div>`}</div>`;
+      </div>`; }).join("") : `<div class="empty">Aún no hay clientes. Pepe abre el primer expediente con «+ Cliente».</div>`}</div>`;
 }
 
 function renderPrestamos() {
   const mine = state.loans.filter(l => l.owner === currentUser);
   const others = state.loans.filter(l => l.owner !== currentUser);
   const other = otherOwnerId();
-  view.innerHTML = `<div class="row between"><h1>Préstamos</h1>
-    <button class="btn primary small" onclick="loanForm()">+ Préstamo</button></div>
+  view.innerHTML = `<div class="eyebrow">Cartera · Norma prepara los papeles</div>
+    <div class="row between"><h1>Préstamos</h1>
+    <div class="row"><button class="btn gold small" onclick="openPagareForm()">Crear pagaré</button>
+    <button class="btn primary small" onclick="loanForm()">+ Préstamo</button></div></div><hr class="rule">
     <p class="muted small">Solo se presta del capital recuperado. Sin capital disponible (tras la reserva), no hay préstamo nuevo.</p>
     <h2>Con tu capital</h2>
     <div class="list">${mine.length ? mine.map(l => loanCard(l, true)).join("") : `<div class="empty">Sin préstamos tuyos todavía.</div>`}</div>
@@ -295,7 +298,7 @@ function renderCobros() {
   let loans = state.loans.filter(l => l.status === "activo");
   if (cobrosFilter === "mios") loans = loans.filter(l => l.owner === currentUser);
   loans.sort((a, b) => daysBetween(b.nextDue, today()) - daysBetween(a.nextDue, today()));
-  view.innerHTML = `<h1>Cobros — Rosa 📅</h1>
+  view.innerHTML = `<div class="eyebrow">Cobros · Rosa</div><h1>Cobros</h1><hr class="rule">
     <p class="muted small">Aquí se ayudan: cualquiera registra el pago del otro y queda anotado quién lo hizo. El dinero entra a la caja del dueño del préstamo.</p>
     <div class="seg">
       <button class="${cobrosFilter === "todos" ? "active" : ""}" onclick="cobrosFilter='todos';render()">Los dos</button>
@@ -310,7 +313,7 @@ function renderCaja() {
   const s = ownerStats(owner);
   const isMine = owner === currentUser;
   const pays = isMine ? state.payments.filter(p => p.owner === owner).slice().reverse() : [];
-  view.innerHTML = `<h1>Caja — Clara 🧾</h1>
+  view.innerHTML = `<div class="eyebrow">Caja · Clara</div><h1>Caja</h1><hr class="rule">
     <div class="seg">
       <button class="${isMine ? "active" : ""}" onclick="cajaOwner='${currentUser}';render()">Mi caja</button>
       ${other ? `<button class="${!isMine ? "active" : ""}" onclick="cajaOwner='${other}';render()">Caja de ${esc(ownerName(other))}</button>` : ""}
@@ -347,41 +350,73 @@ function renderCaja() {
 }
 
 const TEAM = [
-  ["🦝", "Lumen — Gerente General", "Verifico todo y presento los lotes de 8:00 a. m. y 9:00 p. m."],
-  ["🔎", "Vera — Analista", "Investigo clientes y entrego semáforo verde, amarillo o rojo."],
-  ["📄", "Norma — Contratos", "Preparo los dos papeles. Sin firma, no se entrega dinero."],
-  ["💬", "Rosa — Cobros", "Recordatorios amables y graduales. Tú nunca persigues a nadie."],
-  ["🧾", "Clara — Pagos y recibos", "Reparto cada pago: capital, interés y mora. Dos cajas separadas."],
-  ["🗂️", "Pepe — Secretario", "Expediente de cada cliente: datos, referencias, firmas y garantías."]
+  ["L", "Lumen — Gerente General", "Verifico todo y presento los lotes de 8:00 a. m. y 9:00 p. m."],
+  ["V", "Vera — Analista", "Investigo clientes y entrego semáforo verde, amarillo o rojo."],
+  ["N", "Norma — Contratos y pagarés", "Preparo los dos papeles y el contrato-pagaré. Sin firma, no se entrega dinero."],
+  ["R", "Rosa — Cobros", "Recordatorios amables y graduales. Tú nunca persigues a nadie."],
+  ["C", "Clara — Pagos y recibos", "Reparto cada pago: capital, interés y mora. Dos cajas separadas."],
+  ["P", "Pepe — Secretario", "Expediente de cada cliente: datos, referencias, firmas y garantías."]
 ];
+let scrollChatNext = false;
 function teamMessages() {
   const s = ownerStats(currentUser);
   const pending = state.approvals.filter(a => a.owner === currentUser && a.status === "pendiente").length;
   const msgs = [
-    ["🦝", "Lumen", `${ownerName(currentUser)}: tienes ${money(s.lendable)} disponible para prestar tras la reserva, y ${pending} aprobación(es) en tu lote.`],
-    ["💬", "Rosa", s.overdue.length ? `Tienes ${s.overdue.length} atraso(s). Revisa Cobros y aprueba los recordatorios amables.` : "Sin atrasos graves hoy. Los recordatorios van suaves, como acordamos."],
-    ["🧾", "Clara", `Tu caja: ${money(cashOf(currentUser).available)}. Reserva 10%: ${money(s.reserve)}. Tu parte personal acumulada: ${money(cashOf(currentUser).personal)}.`],
-    ["🔎", "Vera", "Cliente nuevo empieza en RD$5,000. Desde RD$10,000 pido ver el reporte de crédito en vivo."],
-    ["📄", "Norma", "Máximo dos papeles hasta RD$25,000. Desde RD$20,000, fiador solidario o garantía en mano."],
-    ["🗂️", "Pepe", `Tengo ${state.clients.length} expediente(s) guardados. Un cliente no puede deberle a los dos a la vez.`]
+    ["L", "Lumen", `${ownerName(currentUser)}: tienes ${money(s.lendable)} disponible para prestar tras la reserva, y ${pending} aprobación(es) en tu lote.`],
+    ["R", "Rosa", s.overdue.length ? `Tienes ${s.overdue.length} atraso(s). Revisa Cobros y aprueba los recordatorios amables.` : "Sin atrasos graves hoy. Los recordatorios van suaves, como acordamos."],
+    ["C", "Clara", `Tu caja: ${money(cashOf(currentUser).available)}. Reserva 10%: ${money(s.reserve)}. Tu parte personal acumulada: ${money(cashOf(currentUser).personal)}.`],
+    ["V", "Vera", "Cliente nuevo empieza en RD$5,000. Desde RD$10,000 pido ver el reporte de crédito en vivo."],
+    ["N", "Norma", "Puedo crear el pagaré ahora mismo: solicitud y autorización más contrato-pagaré, listos para imprimir y firmar. Máximo dos papeles hasta RD$25,000.",
+      false, [["Crear pagaré", "openPagareForm()"]]],
+    ["P", "Pepe", `Tengo ${state.clients.length} expediente(s) guardados. Un cliente no puede deberle a los dos a la vez.`]
   ];
-  return msgs.concat(state.chat.map(m => m.me ? ["🙂", ownerName(currentUser), m.text, true] : [m.icon, m.name, m.text]));
+  return msgs.concat(state.chat.map(m => m.me
+    ? [(ownerName(currentUser)[0] || "Y").toUpperCase(), ownerName(currentUser), m.text, true]
+    : [(/^[A-Z]$/.test(m.icon || "") ? m.icon : (m.name || "L")[0].toUpperCase()), m.name, m.text, false, m.actions || []]));
 }
 function renderEquipo() {
-  view.innerHTML = `<h1>Equipo</h1>
-    <div class="list">${TEAM.map(t => `<div class="item"><span class="title">${t[0]} ${t[1]}</span>
-      <p class="small muted">${t[2]}</p></div>`).join("")}</div>
+  view.innerHTML = `<div class="eyebrow">Polanco Capital · Personal</div><h1>Equipo</h1><hr class="rule">
+    <div class="list">${TEAM.map(t => `<div class="item employee"><div class="initial">${t[0]}</div>
+      <div class="grow"><span class="title">${t[1]}</span>
+      <p class="small muted">${t[2]}</p>
+      ${t[0] === "N" ? `<div class="row"><button class="btn gold small" onclick="openPagareForm()">Crear pagaré</button></div>` : ""}
+      </div></div>`).join("")}</div>
     <h2>Chat de la oficina</h2>
-    <div class="chat">${teamMessages().map(m => `<div class="msg ${m[3] ? "me" : ""}">
-      <div class="who">${m[0]}</div><div class="bubble"><div class="name">${esc(m[1])}</div>${esc(m[2])}</div></div>`).join("")}</div>
+    <p class="small muted">Escríbele al equipo como hablarías en la oficina. Por ejemplo: «Norma, crea un pagaré», «¿cómo va mi caja?» o «¿qué cobros tengo hoy?».</p>
+    <div class="quick-row">
+      <button class="btn small" onclick="quickChat('Norma, crea un pagaré')">Crear un pagaré</button>
+      <button class="btn small" onclick="quickChat('¿Cómo va mi caja?')">Mi caja</button>
+      <button class="btn small" onclick="quickChat('¿Qué cobros tengo hoy?')">Cobros de hoy</button>
+      <button class="btn small" onclick="quickChat('¿Qué puedes hacer?')">Ayuda</button>
+    </div>
+    <div class="chat" id="chat-box">${teamMessages().map(m => `<div class="msg ${m[3] ? "me" : ""}">
+      <div class="who">${esc(m[0])}</div><div class="bubble"><div class="name">${esc(m[1])}</div>${esc(m[2])}
+      ${m[4] && m[4].length ? `<div class="actions">${m[4].map(a =>
+        `<button class="btn primary small" onclick="${a[1]}">${esc(a[0])}</button>`).join("")}</div>` : ""}
+      </div></div>`).join("")}</div>
     <form class="chat-form" onsubmit="return sendChat(event)">
-      <input id="chat-input" placeholder="Pregunta: caja, cobros, aprobaciones…" autocomplete="off">
+      <input id="chat-input" placeholder="Escribe aquí: pagaré, caja, cobros, cliente nuevo…" autocomplete="off">
       <button class="btn primary">Enviar</button>
     </form>
     ${state.audit.length ? `<h2>Actividad reciente (auditoría)</h2>
     <div class="list">${state.audit.slice(0, 10).map(a => `<div class="item">
       <span class="title">${esc(a.action)}</span>
       <p class="small muted">${esc(ownerName(a.actor))} · ${fmtDate(a.date)}${a.detail ? " · " + esc(a.detail) : ""}</p></div>`).join("")}</div>` : ""}`;
+  if (scrollChatNext) {
+    scrollChatNext = false;
+    requestAnimationFrame(() => {
+      const box = document.getElementById("chat-box");
+      const last = box && box.lastElementChild;
+      if (last) last.scrollIntoView({ behavior: "smooth", block: "center" });
+      const input = document.getElementById("chat-input");
+      if (input) input.focus({ preventScroll: true });
+    });
+  }
+}
+function quickChat(text) {
+  const input = document.getElementById("chat-input");
+  if (input) { input.value = text; }
+  return sendChat({ preventDefault() {} });
 }
 
 function renderReglamento() {
@@ -400,13 +435,13 @@ function renderReglamento() {
     ["Modalidades", "Vieja: sin cuota fija, interés mensual, abonos según podían, sin mora. Nueva: cuotas a plazo definido. Conviven sin migración forzada."],
     ["Honestidad legal", "Dos papeles privados prueban la deuda, sin la fuerza ejecutoria inmediata de un pagaré notarial. Prestar solo capital propio; nunca captar ahorros de terceros."]
   ];
-  view.innerHTML = `<h1>Reglamento 📜</h1>
+  view.innerHTML = `<div class="eyebrow">Polanco Capital</div><h1>Reglamento</h1><hr class="rule">
     <p class="muted small">La empresa no se sale de aquí sin aprobación del dueño.</p>
     <div class="list">${rules.map(r => `<div class="item"><span class="title">${r[0]}</span><p class="small muted">${r[1]}</p></div>`).join("")}</div>
     <div class="card"><b>Tu sesión</b>
       <p class="small muted">Entras como ${esc(ownerName(currentUser))}. Los datos viven en Supabase y se sincronizan entre los dos móviles.</p>
       <div class="row">
-        <button class="btn small" onclick="refresh()">↻ Actualizar datos</button>
+        <button class="btn small" onclick="refresh()">Actualizar datos</button>
         <button class="btn danger small" onclick="signOut()">Cerrar sesión</button>
       </div></div>`;
 }
@@ -416,7 +451,7 @@ function render() {
   const pending = state.approvals.filter(a => a.owner === currentUser && a.status === "pendiente").length;
   const badge = document.getElementById("badge-aprob");
   badge.textContent = pending; badge.classList.toggle("hidden", !pending);
-  document.getElementById("user-chip").textContent = "👤 " + ownerName(currentUser) + " · salir";
+  document.getElementById("user-chip").textContent = ownerName(currentUser) + " · salir";
   ({ oficina: renderOficina, aprobaciones: renderAprobaciones, clientes: renderClientes,
      prestamos: renderPrestamos, cobros: renderCobros, caja: renderCaja,
      equipo: renderEquipo, reglamento: renderReglamento })[tab]();
@@ -456,7 +491,7 @@ async function decideApproval(id, decision) {
       await writeAudit(`${decision === "aprobada" ? "Aprobó" : decision === "rechazada" ? "Rechazó" : "Pidió cambiar"}: ${a.title}`, "");
     }
     await refresh();
-    toast(decision === "aprobada" ? "Aprobado y registrado ✅"
+    toast(decision === "aprobada" ? "Aprobado y registrado"
       : decision === "rechazada" ? "Rechazado y registrado"
       : "Anotado: Lumen lo ajusta y vuelve en el próximo lote.");
   } catch (e) { fail("No se pudo decidir", e); }
@@ -471,9 +506,9 @@ function clientForm() {
       <label class="field">Dirección<input name="address"></label>
       <label class="field">Referencias<input name="refs" placeholder="Nombre y teléfono"></label>
       <label class="field">Semáforo de Vera
-        <select name="traffic"><option value="verde">🟢 Verde</option>
-        <option value="amarillo" selected>🟡 Amarillo (sin verificar)</option>
-        <option value="rojo">🔴 Rojo</option></select></label>
+        <select name="traffic"><option value="verde">Verde</option>
+        <option value="amarillo" selected>Amarillo (sin verificar)</option>
+        <option value="rojo">Rojo</option></select></label>
       <p class="small muted">Cliente nuevo empieza en máximo RD$5,000. Se guarda solo fecha y conclusión de la verificación de crédito, nunca su clave.</p>
       <button class="btn primary big">Guardar cliente</button>
     </form>`);
@@ -491,14 +526,14 @@ async function saveClient(ev) {
     }).select().single();
     if (error) throw error;
     await writeAudit("Pepe abrió expediente", data.full_name);
-    closeModal(); await refresh("clientes"); toast("Cliente guardado 🗂️");
+    closeModal(); await refresh("clientes"); toast("Cliente guardado en el expediente de Pepe");
   } catch (e) { fail("No se pudo guardar el cliente", e); }
   busy = false;
   return false;
 }
 
 function loanForm(clientId) {
-  if (!state.clients.length) return toast("Primero registra un cliente en Clientes. 🗂️");
+  if (!state.clients.length) return toast("Primero registra un cliente en Clientes.");
   const options = state.clients.map(c =>
     `<option value="${c.id}" ${c.id === clientId ? "selected" : ""}>${esc(c.name)} — límite ${money(clientLimit(c))}</option>`).join("");
   openModal(`<h2>Nuevo préstamo con tu capital</h2>
@@ -536,9 +571,9 @@ function loanWarnings(form) {
   const req = guaranteeRequirement(amount);
   let html = "";
   if (amount > 0) html += `<div class="card ${req.needs.length ? "alert" : "good"} small"><b>Garantía ${req.level}:</b> ${req.text}</div>`;
-  if (c && amount > clientLimit(c)) html += `<div class="card alert small">⚠️ Supera su escalera (${money(clientLimit(c))}). Solo con garantía real en mano y tu aprobación consciente como excepción.</div>`;
-  if (amount > s.lendable) html += `<div class="card alert small">⚠️ Supera tu disponible tras reserva (${money(s.lendable)}). Regla: solo se presta del capital recuperado. Ajusta tu caja en Caja si ya recuperaste más.</div>`;
-  if (c && activeLoanOfClient(c.id)) html += `<div class="card alert small">⛔ Ya tiene deuda activa con ${esc(ownerName(activeLoanOfClient(c.id).owner))}. Una sola deuda por cliente.</div>`;
+  if (c && amount > clientLimit(c)) html += `<div class="card alert small">Supera su escalera (${money(clientLimit(c))}). Solo con garantía real en mano y tu aprobación consciente como excepción.</div>`;
+  if (amount > s.lendable) html += `<div class="card alert small">Supera tu disponible tras reserva (${money(s.lendable)}). Regla: solo se presta del capital recuperado. Ajusta tu caja en Caja si ya recuperaste más.</div>`;
+  if (c && activeLoanOfClient(c.id)) html += `<div class="card alert small">Ya tiene deuda activa con ${esc(ownerName(activeLoanOfClient(c.id).owner))}. Una sola deuda por cliente.</div>`;
   document.getElementById("loan-warnings").innerHTML = html;
 }
 async function saveLoan(ev) {
@@ -550,16 +585,16 @@ async function saveLoan(ev) {
   const guarantee = f.get("guarantee");
   const req = guaranteeRequirement(amount);
   const active = activeLoanOfClient(client.id);
-  if (active) { toast(`⛔ Ya debe a ${ownerName(active.owner)}. Una sola deuda activa.`); return false; }
-  if (amount > clientLimit(client) && guarantee !== "garantia_real") { toast("⛔ Supera su escalera sin garantía real en mano."); return false; }
+  if (active) { toast(`Ya debe a ${ownerName(active.owner)}. Una sola deuda activa.`); return false; }
+  if (amount > clientLimit(client) && guarantee !== "garantia_real") { toast("Supera su escalera sin garantía real en mano."); return false; }
   if (req.needs.includes("fiador_o_garantia") && !["fiador", "garantia_mano", "garantia_real"].includes(guarantee)) {
-    toast("⛔ Desde RD$20,000: fiador solidario o garantía en mano."); return false;
+    toast("Desde RD$20,000: fiador solidario o garantía en mano."); return false;
   }
   if (req.needs.includes("garantia_real") && guarantee !== "garantia_real") {
-    toast("⛔ Más de RD$25,000 solo con garantía real en mano o notario."); return false;
+    toast("Más de RD$25,000 solo con garantía real en mano o notario."); return false;
   }
   if (amount > ownerStats(currentUser).lendable) {
-    toast(`⛔ Solo tienes ${money(ownerStats(currentUser).lendable)} disponible tras la reserva.`); return false;
+    toast(`Solo tienes ${money(ownerStats(currentUser).lendable)} disponible tras la reserva.`); return false;
   }
   busy = true;
   const modality = f.get("modality");
@@ -594,9 +629,9 @@ async function saveLoan(ev) {
       if (ap.error) throw ap.error;
       await writeAudit("Solicitud de préstamo creada", `${client.name} ${money(amount)}`);
     }
-    closeModal(); await refresh("aprobaciones"); toast("En tu lote de aprobación ✅");
+    closeModal(); await refresh("aprobaciones"); toast("En tu lote de aprobación");
   } catch (e) {
-    fail(e && e.code === "23505" ? "⛔ Ese cliente ya tiene una deuda activa" : "No se pudo crear el préstamo", e);
+    fail(e && e.code === "23505" ? "Ese cliente ya tiene una deuda activa" : "No se pudo crear el préstamo", e);
   }
   busy = false;
   return false;
@@ -606,7 +641,7 @@ function payForm(loanId) {
   const l = loanById(loanId); const c = clientById(l.clientId);
   const mora = moraDue(l);
   const suggested = mora + l.interestPending + (l.modality === "nueva" && l.term ? Math.ceil(l.principal / l.term) : 0);
-  openModal(`<h2>Registrar pago — Clara 🧾</h2>
+  openModal(`<h2>Registrar pago — Clara</h2>
     <p class="small muted">${esc(c.name)} · capital de ${esc(ownerName(l.owner))}${l.owner !== currentUser ? ` · registras tú ayudando en Cobros` : ""}</p>
     <table>
       <tr><td>Mora debida</td><td>${money(mora)}</td></tr>
@@ -659,7 +694,7 @@ async function savePayment(ev, loanId) {
     closeModal();
     await refresh();
     const p = state.payments.find(x => x.receipt === receipt);
-    if (p) showReceipt(p.id); else toast("Pago registrado ✅");
+    if (p) showReceipt(p.id); else toast("Pago registrado");
   } catch (e) { fail("No se pudo registrar el pago", e); }
   busy = false;
   return false;
@@ -726,7 +761,7 @@ function copyReceipt(paymentId) {
   const p = state.payments.find(x => x.id === paymentId);
   const l = loanById(p.loanId); const c = clientById(l.clientId);
   const text = `polancocapital PC↗\nRecibo ${p.receipt} · ${fmtDate(p.date)}\nRecibido: ${money(p.amount)} de ${c.name}.\nTu saldo pendiente queda en ${money(l.balance + l.interestPending)}. Gracias.`;
-  if (navigator.clipboard) navigator.clipboard.writeText(text).then(() => toast("Recibo copiado 📋"));
+  if (navigator.clipboard) navigator.clipboard.writeText(text).then(() => toast("Recibo copiado"));
   else toast(text);
 }
 function reminder(loanId) {
@@ -736,13 +771,13 @@ function reminder(loanId) {
   const text = late > 3
     ? `Hola ${c.name}, tu cuota venció el ${fmtDate(l.nextDue)} y tu saldo es ${money(l.balance + l.interestPending + moraDue(l))}. Si tuviste un inconveniente, dime qué día puedes abonar y lo dejamos anotado.`
     : `Hola ${c.name}, te recuerdo que tu cuota de ${money(cuota)} vence el ${fmtDate(l.nextDue)}. Cualquier cosa me avisas. Gracias.`;
-  openModal(`<h2>Mensaje de Rosa 💬</h2>
+  openModal(`<h2>Mensaje de Rosa</h2>
     <div class="card">${esc(text)}</div>
     <p class="small muted">Amable y gradual. Sale tras la aprobación del dueño en su lote.</p>
     <div class="row"><button class="btn primary grow" id="copy-reminder">Copiar mensaje</button>
     <button class="btn grow" onclick="closeModal()">Cerrar</button></div>`);
   document.getElementById("copy-reminder").addEventListener("click", () => {
-    if (navigator.clipboard) navigator.clipboard.writeText(text).then(() => toast("Mensaje copiado 📋"));
+    if (navigator.clipboard) navigator.clipboard.writeText(text).then(() => toast("Mensaje copiado"));
   });
 }
 async function forgiveMora(loanId) {
@@ -762,7 +797,7 @@ async function forgiveMora(loanId) {
       await writeAudit(`Perdonó mora ${money(mora)}`, clientById(l.clientId)?.name || "");
     }
     await refresh();
-    toast(`Mora de ${money(mora)} perdonada y registrada 💚`);
+    toast(`Mora de ${money(mora)} perdonada y registrada`);
   } catch (e) { fail("No se pudo perdonar la mora", e); }
   busy = false;
 }
@@ -778,27 +813,364 @@ async function adjustCash(ev) {
     if (!upd.data.length) throw new Error("RLS no permitió ajustar tu caja");
     await writeAudit(`Ajustó su caja a ${money(amount)}`, f.get("reason").trim());
     await refresh("caja");
-    toast("Caja actualizada 🧾");
+    toast("Caja actualizada");
   } catch (e) { fail("No se pudo ajustar la caja", e); }
   busy = false;
   return false;
 }
+/* ---------- Norma: generador de pagarés (dos papeles) ---------- */
+function numeroALetras(n) {
+  n = Math.round(Math.abs(Number(n) || 0));
+  if (n === 0) return "cero";
+  const u = ["", "uno", "dos", "tres", "cuatro", "cinco", "seis", "siete", "ocho", "nueve",
+    "diez", "once", "doce", "trece", "catorce", "quince", "dieciséis", "diecisiete", "dieciocho", "diecinueve"];
+  const d = ["", "", "veinte", "treinta", "cuarenta", "cincuenta", "sesenta", "setenta", "ochenta", "noventa"];
+  const c = ["", "ciento", "doscientos", "trescientos", "cuatrocientos", "quinientos",
+    "seiscientos", "setecientos", "ochocientos", "novecientos"];
+  function menor1000(x) {
+    if (x === 100) return "cien";
+    let out = c[Math.floor(x / 100)];
+    const r = x % 100;
+    if (r) {
+      let part;
+      if (r < 20) part = u[r];
+      else if (r < 30) part = r === 20 ? "veinte" : "veinti" + u[r - 20];
+      else part = d[Math.floor(r / 10)] + (r % 10 ? " y " + u[r % 10] : "");
+      out = out ? out + " " + part : part;
+    }
+    return out;
+  }
+  let out = "";
+  const millones = Math.floor(n / 1000000);
+  const miles = Math.floor((n % 1000000) / 1000);
+  const resto = n % 1000;
+  if (millones) out += (millones === 1 ? "un millón" : menor1000(millones) + " millones");
+  if (miles) out += (out ? " " : "") + (miles === 1 ? "mil" : menor1000(miles) + " mil");
+  if (resto) out += (out ? " " : "") + menor1000(resto);
+  return out;
+}
+function montoEnLetras(n) {
+  let letras = numeroALetras(n);
+  letras = letras.replace("veintiuno mil", "veintiún mil").replace("veintiuno millones", "veintiún millones");
+  if (letras.endsWith("uno")) letras = letras.slice(0, -3) + "un";
+  return letras.charAt(0).toUpperCase() + letras.slice(1) + " pesos dominicanos";
+}
+function addDays(dateStr, days) {
+  const d = new Date(dateStr + "T12:00:00");
+  d.setDate(d.getDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+/* Tabla de cuotas: capital en partes iguales + interés fijo o sobre restante.
+   Frecuencia mensual (interés completo), quincenal (mitad) o semanal (cuarta parte). */
+function cuotaSchedule({ principal, rate, method, termMonths, frequency, firstDue }) {
+  const perMonth = frequency === "quincenal" ? 2 : frequency === "semanal" ? 4 : 1;
+  const count = Math.max(1, Math.round(termMonths * perMonth));
+  const periodRate = rate / perMonth;
+  const capitalBase = Math.floor(principal / count);
+  let balance = principal;
+  const rows = [];
+  for (let i = 0; i < count; i++) {
+    const capital = i === count - 1 ? balance : capitalBase;
+    const base = method === "fijo" ? principal : balance;
+    const interest = Math.round(base * periodRate / 100);
+    const date = frequency === "mensual" ? addMonths(firstDue, i)
+      : addDays(firstDue, i * (frequency === "quincenal" ? 15 : 7));
+    rows.push({ n: i + 1, date, capital, interest, total: capital + interest, balanceAfter: balance - capital });
+    balance -= capital;
+  }
+  return rows;
+}
+function pagareWarnings(form) {
+  const amount = Number(form.amount.value) || 0;
+  const guarantee = form.guarantee.value;
+  const req = guaranteeRequirement(amount);
+  let html = "";
+  if (amount > 0) html += `<div class="notice"><b>Garantía ${req.level}:</b> ${req.text}</div>`;
+  if (amount > 25000 && guarantee !== "garantia_real")
+    html += `<div class="card alert small">Más de RD$25,000 solo procede con garantía real en mano o notario. Ajusta la garantía o baja el monto a RD$25,000.</div>`;
+  if (amount >= 20000 && amount <= 25000 && !["fiador", "garantia_mano", "garantia_real"].includes(guarantee))
+    html += `<div class="card alert small">Desde RD$20,000 el reglamento exige fiador solidario o garantía en mano.</div>`;
+  const el = document.getElementById("pagare-warnings");
+  if (el) el.innerHTML = html;
+}
+function openPagareForm(prefillClientId) {
+  const clientOptions = [`<option value="">— Escribir nombre libre abajo —</option>`]
+    .concat(state.clients.map(c =>
+      `<option value="${c.id}" ${c.id === prefillClientId ? "selected" : ""}>${esc(c.name)}${c.phone ? " · " + esc(c.phone) : ""}</option>`)).join("");
+  const ownerOptions = Object.keys(OWNERS).map(id =>
+    `<option value="${id}" ${id === currentUser ? "selected" : ""}>${esc(ownerName(id))}</option>`).join("");
+  const firstDue = addMonths(today(), 1);
+  openModal(`<div class="eyebrow">Norma · Contratos y pagarés</div>
+    <h2>Crear pagaré</h2>
+    <p class="small muted">Norma prepara los dos papeles: (1) solicitud y autorización de verificación y
+    (2) contrato-pagaré con tabla de cuotas, listos para imprimir y firmar.</p>
+    <form onsubmit="return generatePagare(event)">
+      <label class="field">Cliente registrado (opcional)
+        <select name="clientId" onchange="pagareClientPicked(this.form)">${clientOptions}</select></label>
+      <div class="form-grid">
+        <label class="field">Nombre del cliente / deudor<input name="clientName" required placeholder="Nombre completo"></label>
+        <label class="field">Cédula del cliente<input name="clientCedula" placeholder="000-0000000-0"></label>
+        <label class="field">Teléfono / WhatsApp<input name="clientPhone" inputmode="tel"></label>
+        <label class="field">Dirección (domicilio de notificaciones)<input name="clientAddress"></label>
+        <label class="field">Monto del préstamo (RD$)<input name="amount" type="number" min="100" step="100" required
+          placeholder="Ej.: 5000" oninput="pagareWarnings(this.form)"></label>
+        <label class="field">Interés mensual %<input name="rate" type="number" min="0" max="50" step="0.5" value="10" required></label>
+        <label class="field">Método de interés
+          <select name="method"><option value="restante">Sobre capital restante</option>
+          <option value="fijo">Fijo sobre monto inicial</option></select></label>
+        <label class="field">Plazo (meses)<input name="term" type="number" min="1" max="36" value="3" required></label>
+        <label class="field">Frecuencia de pago
+          <select name="frequency"><option value="mensual">Mensual</option>
+          <option value="quincenal">Quincenal</option><option value="semanal">Semanal</option></select></label>
+        <label class="field">Fecha de la primera cuota<input name="firstDue" type="date" value="${firstDue}" required></label>
+        <label class="field">Garantía / respaldo
+          <select name="guarantee" onchange="pagareWarnings(this.form)">
+            <option value="papeles">Dos papeles + foto de cédula + referencias</option>
+            <option value="reporte">Lo anterior + reporte de crédito en vivo</option>
+            <option value="fiador">Fiador solidario firmando</option>
+            <option value="garantia_mano">Garantía en mano</option>
+            <option value="garantia_real">Garantía real en mano / notario</option>
+          </select></label>
+        <label class="field">Descripción de la garantía (si hay)
+          <input name="guaranteeDetail" placeholder="Ej.: matrícula y acto de venta originales de motocicleta…"></label>
+        <label class="field">Fiador solidario — nombre<input name="guarantorName" placeholder="Si aplica"></label>
+        <label class="field">Fiador solidario — cédula<input name="guarantorCedula" placeholder="Si aplica"></label>
+        <label class="field">Dueño del capital (acreedor)
+          <select name="ownerId">${ownerOptions}</select></label>
+        <label class="field">Cédula del acreedor (opcional)<input name="ownerCedula"></label>
+        <label class="field">Referencias del cliente<input name="refs" placeholder="Nombre y teléfono"></label>
+        <label class="field">Ingresos / ocupación (solicitud)<input name="income" placeholder="Ej.: empleo, negocio, monto aprox."></label>
+      </div>
+      <div id="pagare-warnings"></div>
+      <div class="notice">Documento privado entre las partes: prueba la deuda y las condiciones acordadas,
+      pero no tiene la fuerza ejecutoria inmediata de un pagaré notarial en acto auténtico.
+      Se recomienda una revisión legal única de la plantilla antes de usarla de forma habitual.</div>
+      <button class="btn primary big">Generar los dos papeles</button>
+    </form>`, true);
+  const form = document.querySelector("#modal-body form");
+  if (prefillClientId && form) pagareClientPicked(form);
+}
+function pagareClientPicked(form) {
+  const c = clientById(form.clientId.value);
+  if (!c) return;
+  form.clientName.value = c.name || "";
+  form.clientPhone.value = c.phone || "";
+  form.clientAddress.value = c.address || "";
+  form.refs.value = c.refs || "";
+}
+const GUARANTEE_LABEL = {
+  papeles: "dos papeles firmados, foto de cédula y referencias",
+  reporte: "dos papeles firmados, foto de cédula, referencias y reporte de crédito verificado en vivo",
+  fiador: "fiador solidario firmando en este mismo documento",
+  garantia_mano: "garantía entregada en mano al acreedor",
+  garantia_real: "garantía real entregada en mano al acreedor"
+};
+function generatePagare(ev) {
+  ev.preventDefault();
+  const f = new FormData(ev.target);
+  const amount = Number(f.get("amount"));
+  const guarantee = f.get("guarantee");
+  const guarantorName = (f.get("guarantorName") || "").trim();
+  if (amount > 25000 && guarantee !== "garantia_real") {
+    toast("Más de RD$25,000 solo con garantía real en mano o notario."); return false;
+  }
+  if (amount >= 20000 && amount <= 25000 && !["fiador", "garantia_mano", "garantia_real"].includes(guarantee)) {
+    toast("Desde RD$20,000: fiador solidario o garantía en mano."); return false;
+  }
+  if (guarantee === "fiador" && !guarantorName) {
+    toast("Falta el nombre del fiador solidario."); return false;
+  }
+  const data = {
+    clientName: f.get("clientName").trim(), clientCedula: (f.get("clientCedula") || "").trim(),
+    clientPhone: (f.get("clientPhone") || "").trim(), clientAddress: (f.get("clientAddress") || "").trim(),
+    amount, rate: Number(f.get("rate")), method: f.get("method"),
+    term: Number(f.get("term")), frequency: f.get("frequency"), firstDue: f.get("firstDue"),
+    guarantee, guaranteeDetail: (f.get("guaranteeDetail") || "").trim(),
+    guarantorName, guarantorCedula: (f.get("guarantorCedula") || "").trim(),
+    ownerName: ownerName(f.get("ownerId")), ownerCedula: (f.get("ownerCedula") || "").trim(),
+    refs: (f.get("refs") || "").trim(), income: (f.get("income") || "").trim(),
+    folio: "PC-PAG-" + today().replace(/-/g, "") + "-" + String(Date.now()).slice(-4),
+    date: today()
+  };
+  const html = pagareDocumentHtml(data);
+  openModal(`<div class="no-print">
+      <div class="eyebrow">Norma · Documentos listos</div>
+      <h2>Pagaré ${esc(data.folio)}</h2>
+      <p class="small muted">Revisa los dos papeles. Imprímelos o guárdalos en PDF y fírmenlos antes de entregar el dinero.
+      Sin firma, no se entrega.</p>
+      <div class="notice">Aviso: documento privado entre las partes. Se recomienda revisión legal de la plantilla.</div>
+      <div class="row">
+        <button class="btn primary grow" onclick="window.print()">Imprimir / Guardar PDF</button>
+        <button class="btn grow" onclick="openPagareForm()">Editar datos</button>
+        <button class="btn ghost grow" onclick="closeModal()">Cerrar</button>
+      </div>
+    </div>
+    <div class="doc-wrap" id="print-area">${html}</div>`, true);
+  writeAudit("Norma generó pagaré", `${data.folio} · ${data.clientName} · ${money(amount)}`);
+  return false;
+}
+function pagareDocumentHtml(d) {
+  const rows = cuotaSchedule({ principal: d.amount, rate: d.rate, method: d.method,
+    termMonths: d.term, frequency: d.frequency, firstDue: d.firstDue });
+  const totalInterest = rows.reduce((s, r) => s + r.interest, 0);
+  const totalPay = rows.reduce((s, r) => s + r.total, 0);
+  const freqLabel = { mensual: "mensual", quincenal: "quincenal", semanal: "semanal" }[d.frequency];
+  const methodLabel = d.method === "fijo"
+    ? "fijo, calculado sobre el monto inicial del préstamo"
+    : "calculado sobre el capital restante en cada período";
+  const head = `<div class="doc-head">
+      <div class="doc-brand"><b>Polanco</b> Capital</div>
+      <div class="doc-slogan">Préstamos claros, sin vueltas.</div>
+      <div class="doc-meta"><span>Folio: <b>${esc(d.folio)}</b></span>
+      <span>San Francisco de Macorís, República Dominicana</span>
+      <span>Fecha: <b>${fmtDate(d.date)}</b></span></div>
+    </div>`;
+  const fill = v => `<span class="fill">${esc(v || "________________________")}</span>`;
+  const signBlock = (name, cedula, role) => `<div class="sign">
+      <div>${esc(name || "________________________")}${cedula ? " · Cédula " + esc(cedula) : ""}</div>
+      <div class="role">${role}</div></div>`;
+  return `<div class="doc">${head}
+    <h2>Papel 1 · Solicitud de préstamo y autorización de verificación</h2>
+    <p>Yo, ${fill(d.clientName)}, portador(a) de la cédula de identidad y electoral No. ${fill(d.clientCedula)},
+    domiciliado(a) en ${fill(d.clientAddress)}, teléfono/WhatsApp ${fill(d.clientPhone)}, solicito a
+    <b>${esc(d.ownerName)}</b> un préstamo por la suma de <b>${money(d.amount)}</b>
+    (${esc(montoEnLetras(d.amount))}), bajo las condiciones que constan en el contrato-pagaré de este mismo folio.</p>
+    <p><b>Ingresos / ocupación declarados:</b> ${fill(d.income)}</p>
+    <p><b>Referencias:</b> ${fill(d.refs)}</p>
+    <p><b>Autorización.</b> Autorizo expresamente al acreedor a verificar mi historial y referencias de crédito,
+    incluyendo la revisión en vivo de mi reporte de crédito cuando el monto lo requiera conforme a su reglamento,
+    y a conservar copia de mi cédula y de los documentos de garantía en mi expediente, únicamente para fines de
+    evaluación y administración de este préstamo.</p>
+    <p>Declaro que la información suministrada es verdadera y que acepto las reglas del acreedor, incluyendo
+    una sola deuda activa por cliente y la mora pactada en el contrato-pagaré.</p>
+    <div class="sign-grid">
+      ${signBlock(d.clientName, d.clientCedula, "Solicitante — firma")}
+      <div class="thumb">Huella dactilar<br>del solicitante</div>
+    </div>
+    <div class="page-break">— Papel 2 —</div>
+    ${head}
+    <h2>Papel 2 · Contrato-pagaré</h2>
+    <p><b>Entre:</b> de una parte, <b>${esc(d.ownerName)}</b>${d.ownerCedula ? ", cédula No. " + esc(d.ownerCedula) : ""},
+    en lo adelante <b>EL ACREEDOR</b>; y de la otra parte, <b>${esc(d.clientName)}</b>,
+    cédula No. ${fill(d.clientCedula)}, domiciliado(a) en ${fill(d.clientAddress)},
+    teléfono ${fill(d.clientPhone)}, en lo adelante <b>EL DEUDOR</b>${d.guarantorName
+      ? `; y <b>${esc(d.guarantorName)}</b>${d.guarantorCedula ? ", cédula No. " + esc(d.guarantorCedula) : ""}, en calidad de <b>FIADOR SOLIDARIO</b>` : ""}.</p>
+    <h3>Primero · Reconocimiento de deuda</h3>
+    <p>EL DEUDOR reconoce deber a EL ACREEDOR la suma de <b>${money(d.amount)}</b>
+    (<b>${esc(montoEnLetras(d.amount))}</b>), recibida en calidad de préstamo en la fecha de este documento,
+    y se obliga a pagarla en la forma pactada a continuación.</p>
+    <h3>Segundo · Interés</h3>
+    <p>El préstamo devengará un interés de <b>${d.rate}% mensual</b>, ${methodLabel}. El interés total estimado
+    según la tabla de cuotas es de <b>${money(totalInterest)}</b>. La tasa y el método quedan fijos durante
+    toda la vida del préstamo y no podrán cambiarse sin acuerdo escrito de ambas partes.</p>
+    <h3>Tercero · Plazo y tabla de cuotas</h3>
+    <p>Plazo de <b>${d.term} mes(es)</b>, con pagos de frecuencia <b>${freqLabel}</b> según la tabla siguiente.
+    Primera cuota: <b>${fmtDate(d.firstDue)}</b>. Total a pagar: <b>${money(totalPay)}</b>
+    (capital ${money(d.amount)} + interés ${money(totalInterest)}).</p>
+    <table><tr><th>Cuota</th><th>Fecha</th><th>Capital</th><th>Interés</th><th>Total cuota</th><th>Saldo capital</th></tr>
+    ${rows.map(r => `<tr><td>${r.n}</td><td>${fmtDate(r.date)}</td><td>${money(r.capital)}</td>
+      <td>${money(r.interest)}</td><td><b>${money(r.total)}</b></td><td>${money(r.balanceAfter)}</td></tr>`).join("")}
+    </table>
+    <h3>Cuarto · Mora por atraso</h3>
+    <p>Si una cuota no se paga en su fecha, EL DEUDOR pagará una mora de <b>RD$50 por cada semana de atraso</b>,
+    con <b>tres (3) días de gracia</b> contados desde el vencimiento y un <b>tope de RD$500 por cuota vencida</b>.
+    EL ACREEDOR podrá perdonar la mora, total o parcialmente, dejándolo registrado.</p>
+    <h3>Quinto · Garantía</h3>
+    <p>Respaldo de esta obligación: <b>${esc(GUARANTEE_LABEL[d.guarantee] || d.guarantee)}</b>${d.guaranteeDetail
+      ? `. Detalle: ${esc(d.guaranteeDetail)}` : ""}. ${d.guaranteeDetail || ["garantia_mano", "garantia_real"].includes(d.guarantee)
+      ? "Los documentos u objetos entregados en garantía quedarán en custodia de EL ACREEDOR y serán devueltos contra firma de recibido al saldarse la deuda por completo."
+      : "EL DEUDOR acepta que sin la firma de estos dos papeles el préstamo no se entrega."}</p>
+    ${d.guarantorName ? `<h3>Sexto · Fiador solidario</h3>
+    <p><b>${esc(d.guarantorName)}</b> se constituye en fiador solidario de EL DEUDOR y responde solidariamente
+    por el capital, los intereses y la mora de este préstamo, renunciando al beneficio de excusión, por lo que
+    EL ACREEDOR podrá reclamarle directamente el pago en caso de incumplimiento.</p>` : ""}
+    <h3>${d.guarantorName ? "Séptimo" : "Sexto"} · Incumplimiento</h3>
+    <p>El atraso reiterado o el incumplimiento de este contrato facultará a EL ACREEDOR a exigir el saldo total
+    pendiente, a no otorgar nuevos préstamos a EL DEUDOR hasta ponerse al día y a ejercer las acciones legales
+    que correspondan para el cobro de la deuda, con cargo de los gastos razonables de cobro.</p>
+    <h3>${d.guarantorName ? "Octavo" : "Séptimo"} · Domicilio de notificaciones</h3>
+    <p>Para todos los fines de este contrato, EL DEUDOR fija su domicilio en la dirección indicada al inicio
+    de este documento${d.clientPhone ? ` y su teléfono/WhatsApp ${esc(d.clientPhone)}` : ""}, donde serán válidas
+    las notificaciones y recordatorios de pago.</p>
+    <p>Hecho y firmado en San Francisco de Macorís, República Dominicana, el ${fmtDate(d.date)}, en dos (2)
+    papeles: solicitud-autorización y este contrato-pagaré.</p>
+    <div class="sign-grid">
+      ${signBlock(d.clientName, d.clientCedula, "El deudor — firma")}
+      <div class="thumb">Huella dactilar<br>del deudor</div>
+      ${d.guarantorName ? signBlock(d.guarantorName, d.guarantorCedula, "Fiador solidario — firma") : ""}
+      ${signBlock(d.ownerName, d.ownerCedula, "El acreedor — firma")}
+    </div>
+  </div>`;
+}
+
+
+function normalizeText(t) {
+  return String(t || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+}
 function sendChat(ev) {
   ev.preventDefault();
   const input = document.getElementById("chat-input");
-  const text = input.value.trim(); if (!text) return false;
+  const text = input ? input.value.trim() : "";
+  if (!text) return false;
   state.chat.push({ me: true, text });
-  const q = text.toLowerCase();
+  const q = normalizeText(text);
   const s = ownerStats(currentUser);
-  let reply = ["🦝", "Lumen", "Anotado. Pregúntame por caja, cobros o aprobaciones y te respondo con los datos reales de la oficina."];
-  if (q.includes("caja") || q.includes("capital") || q.includes("disponible"))
-    reply = ["🧾", "Clara", `Tu caja tiene ${money(cashOf(currentUser).available)}; tras la reserva del 10% puedes prestar ${money(s.lendable)}. Tu parte personal acumulada: ${money(cashOf(currentUser).personal)}.`];
-  else if (q.includes("cobr") || q.includes("atras"))
-    reply = ["💬", "Rosa", s.overdue.length ? `Tienes ${s.overdue.length} atraso(s). Revisa Cobros; los recordatorios amables están preparados.` : "Sin atrasos graves. Cobros al día. 🌿"];
-  else if (q.includes("aprob"))
-    reply = ["🦝", "Lumen", `Tienes ${state.approvals.filter(a => a.owner === currentUser && a.status === "pendiente").length} aprobación(es) esperando tu sí en el lote.`];
-  state.chat.push({ icon: reply[0], name: reply[1], text: reply[2] });
-  saveChat(); renderEquipo();
+  const pending = state.approvals.filter(a => a.owner === currentUser && a.status === "pendiente").length;
+  const dueToday = state.loans.filter(l => l.status === "activo" && daysBetween(l.nextDue, today()) >= 0);
+  let reply = ["L", "Lumen",
+    "Anotado. Puedo ayudarte con pagarés, clientes, préstamos, pagos, caja, cobros, aprobaciones o el reglamento. Escribe «ayuda» y te muestro todo.",
+    [["Crear pagaré", "openPagareForm()"], ["Ver mi caja", "go('caja')"], ["Ver cobros", "go('cobros')"]]];
+  if (/(pagare|contrato|papeles|documento|norma)/.test(q))
+    reply = ["N", "Norma",
+      "Claro. Te preparo los dos papeles ahora mismo: solicitud y autorización de verificación, más el contrato-pagaré con monto en letras, tabla de cuotas, mora RD$50 por semana con 3 días de gracia y tope RD$500, garantía y firmas. Completa los datos y lo imprimes o guardas en PDF para firmar.",
+      [["Crear pagaré", "openPagareForm()"]]];
+  else if (/(cliente nuevo|nuevo cliente|registrar cliente|agregar cliente|expediente)/.test(q))
+    reply = ["P", "Pepe",
+      "Abro el expediente. Recuerda: cliente nuevo empieza en máximo RD$5,000 y Vera marca su semáforo; desde RD$10,000 se revisa el reporte de crédito en vivo.",
+      [["Registrar cliente", "go('clientes');clientForm()"], ["Ver clientes", "go('clientes')"]]];
+  else if (/(prestamo nuevo|nuevo prestamo|prestar|prestamo)/.test(q))
+    reply = ["V", "Vera",
+      `Para prestar tienes ${money(s.lendable)} disponible tras la reserva del 10%. Escalera: cliente nuevo RD$5,000 hasta RD$25,000 según pague bien. El préstamo queda pendiente de tu aprobación y Norma prepara los papeles.`,
+      [["Nuevo préstamo", "go('prestamos');loanForm()"], ["Crear pagaré", "openPagareForm()"]]];
+  else if (/(pago|recibo|clara|cobrar pago|registrar pago)/.test(q))
+    reply = ["C", "Clara",
+      "Registro el pago repartiendo mora, interés y capital, y genero el recibo numerado. Elige el préstamo en Cobros y toca «Registrar pago».",
+      [["Ir a Cobros", "go('cobros')"], ["Ver recibos", "go('caja')"]]];
+  else if (/(mora|atraso|atrasado|vencid)/.test(q))
+    reply = ["R", "Rosa", s.overdue.length
+      ? `Tienes ${s.overdue.length} atraso(s). La mora es RD$50 por semana, con 3 días de gracia y tope RD$500 por cuota, solo en préstamos nuevos, y el dueño puede perdonarla. En Cobros están los recordatorios amables preparados.`
+      : "Sin atrasos graves. Recuerda la regla: mora RD$50 por semana, 3 días de gracia, tope RD$500, solo modalidad nueva y perdonable por el dueño.",
+      [["Ver cobros", "go('cobros')"]]];
+  else if (/(caja|capital|disponible|reserva|personal|ganancia)/.test(q))
+    reply = ["C", "Clara",
+      `Tu caja tiene ${money(cashOf(currentUser).available)}; tras la reserva del 10% (${money(s.reserve)}) puedes prestar ${money(s.lendable)}. En la calle: ${money(s.inStreet)}. Tu parte personal acumulada: ${money(cashOf(currentUser).personal)}.`,
+      [["Ver mi caja", "go('caja')"]]];
+  else if (/(cobr|hoy|vencen|cuota)/.test(q))
+    reply = ["R", "Rosa", dueToday.length
+      ? `Hay ${dueToday.length} cobro(s) vencidos o de hoy entre los dos. En Cobros puedes registrar pagos y copiar los recordatorios amables; queda anotado quién registró cada pago.`
+      : "Nada vence hoy entre los dos. Cobros al día.",
+      [["Ver cobros", "go('cobros')"]]];
+  else if (/(aprob|lote|pendiente)/.test(q))
+    reply = ["L", "Lumen",
+      `Tienes ${pending} aprobación(es) esperando tu sí. Los lotes se revisan a las 8:00 a. m. y 9:00 p. m.; nada se ejecuta sin la aprobación del dueño del capital.`,
+      [["Revisar aprobaciones", "go('aprobaciones')"]]];
+  else if (/(reglamento|reglas|regla|tope|escalera|garantia|fiador)/.test(q))
+    reply = ["L", "Lumen",
+      "Lo esencial: una sola deuda por cliente; escalera RD$5,000 a RD$25,000; dos papeles sin notario hasta RD$25,000; fiador o garantía desde RD$20,000; garantía real sobre RD$25,000; mora suave RD$50/semana; reserva 10%; interés mitad capital, mitad personal.",
+      [["Ver reglamento", "go('reglamento')"], ["Crear pagaré", "openPagareForm()"]]];
+  else if (/(ayuda|que puedes|qué puedes|opciones|menu|menú)/.test(q))
+    reply = ["L", "Lumen",
+      "Esto hace la oficina: Norma crea pagarés y los dos papeles; Pepe registra clientes; Vera evalúa y marca semáforo; Rosa lleva cobros y recordatorios; Clara registra pagos, recibos y tu caja; yo verifico y presento tus aprobaciones. Pídeme cualquiera por su nombre.",
+      [["Crear pagaré", "openPagareForm()"], ["Nuevo cliente", "go('clientes');clientForm()"],
+       ["Mi caja", "go('caja')"], ["Cobros", "go('cobros')"]]];
+  else if (/^(hola|buenas|buenos dias|buenas tardes|buenas noches|saludos)\b/.test(q))
+    reply = ["L", "Lumen",
+      `Hola, ${ownerName(currentUser)}. La oficina está en orden: ${money(s.lendable)} disponible para prestar, ${pending} aprobación(es) en tu lote y ${s.overdue.length} atraso(s). ¿Creamos un pagaré, revisamos cobros o vemos tu caja?`,
+      [["Crear pagaré", "openPagareForm()"], ["Cobros", "go('cobros')"], ["Mi caja", "go('caja')"]]];
+  state.chat.push({ icon: reply[0], name: reply[1], text: reply[2], actions: reply[3] || [] });
+  saveChat();
+  scrollChatNext = true;
+  renderEquipo();
   return false;
 }
 
@@ -830,7 +1202,7 @@ async function enterApp(user) {
     loginEl.classList.add("hidden");
     appEl.classList.remove("hidden");
     go("oficina");
-    toast("Bienvenido/a, " + ownerName(currentUser) + " 🦝");
+    toast("Bienvenido/a, " + ownerName(currentUser));
   } catch (e) {
     showLogin("No se pudieron cargar los datos: " + ((e && e.message) || e));
   } finally {
@@ -841,7 +1213,7 @@ async function signOut() {
   try { await sb.auth.signOut(); } catch (e) { /* sesión local se limpia igual */ }
   state = emptyState(); OWNERS = {};
   showLogin("");
-  toast("Sesión cerrada. Hasta el próximo lote. 🦝");
+  toast("Sesión cerrada. Hasta el próximo lote.");
 }
 
 document.getElementById("login-form").addEventListener("submit", async ev => {
