@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0B0F14">
+  <meta name="description" content="Polanco Capital — préstamos claros, sin vueltas.">
+  <title>polancocapital</title>
+  <link rel="manifest" href="manifest.json">
+  <link rel="icon" href="icon.png">
+  <link rel="apple-touch-icon" href="icon.png">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <!-- Acceso real: Supabase Auth (correo + clave). Sin sesión no hay datos. -->
+  <section id="login" class="login">
+    <div class="login-card">
+      <img src="logo.png" alt="polancocapital" class="login-logo">
+      <p class="tagline">Rápido, claro y con dos papeles.</p>
+      <p class="demo-badge live">FASE 2 · DATOS REALES EN LA NUBE — cada dueño entra con su correo</p>
+
+      <form id="login-form">
+        <h1>Entrar a la oficina</h1>
+        <label class="field">Correo
+          <input id="login-email" type="email" autocomplete="username" required placeholder="tu@correo.com">
+        </label>
+        <label class="field">Clave
+          <input id="login-password" type="password" autocomplete="current-password" required placeholder="••••••••">
+        </label>
+        <p id="login-error" class="error" role="alert"></p>
+        <button id="enter" class="btn primary big" type="submit">Entrar</button>
+        <p class="hint">Mapache y Abismel: cada uno con su correo y su clave. La sesión queda guardada en este móvil.</p>
+      </form>
+
+      <!-- Invitación / recuperación: crear la clave propia -->
+      <form id="set-password-form" class="hidden">
+        <h1>Crea tu clave</h1>
+        <p class="hint">Llegaste desde el enlace de invitación. Elige la clave con la que entrarás a polancocapital desde tu móvil.</p>
+        <label class="field">Clave nueva
+          <input id="new-password" type="password" autocomplete="new-password" required minlength="8" placeholder="Mínimo 8 caracteres">
+        </label>
+        <label class="field">Repite la clave
+          <input id="new-password-2" type="password" autocomplete="new-password" required minlength="8" placeholder="••••••••">
+        </label>
+        <p id="set-password-error" class="error" role="alert"></p>
+        <button class="btn primary big" type="submit">Guardar clave y entrar</button>
+      </form>
+
+      <p id="login-loading" class="hint hidden">Conectando con la oficina… 🦝</p>
+    </div>
+  </section>
+
+  <!-- App -->
+  <div id="app" class="app hidden">
+    <header class="topbar">
+      <div class="brand"><span class="logo-mark">PC↗</span><span class="brand-name">polanco<span>capital</span></span></div>
+      <button id="user-chip" class="user-chip" title="Cerrar sesión"></button>
+    </header>
+
+    <main id="view" class="view" aria-live="polite"></main>
+
+    <nav class="tabbar" aria-label="Pantallas">
+      <button data-tab="oficina" class="tab active"><span>🏢</span>Oficina</button>
+      <button data-tab="aprobaciones" class="tab"><span>✅</span>Aprobar<i id="badge-aprob" class="badge hidden"></i></button>
+      <button data-tab="clientes" class="tab"><span>🗂️</span>Clientes</button>
+      <button data-tab="prestamos" class="tab"><span>💸</span>Préstamos</button>
+      <button data-tab="cobros" class="tab"><span>📅</span>Cobros</button>
+      <button data-tab="caja" class="tab"><span>🧾</span>Caja</button>
+      <button data-tab="equipo" class="tab"><span>🦝</span>Equipo</button>
+      <button data-tab="reglamento" class="tab"><span>📜</span>Reglas</button>
+    </nav>
+  </div>
+
+  <div id="modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <button id="modal-close" class="modal-close" aria-label="Cerrar">×</button>
+      <div id="modal-body"></div>
+    </div>
+  </div>
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="config.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
