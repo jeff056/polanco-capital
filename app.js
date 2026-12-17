@@ -285,7 +285,7 @@ function renderPrestamos() {
   const other = otherOwnerId();
   view.innerHTML = `<div class="eyebrow">Cartera · Norma prepara los papeles</div>
     <div class="row between"><h1>Préstamos</h1>
-    <div class="row"><button class="btn gold small" onclick="openPagareForm()">Crear pagaré</button>
+    <div class="row"><button class="btn primary small" onclick="openPagareForm()">Crear pagaré</button>
     <button class="btn primary small" onclick="loanForm()">+ Préstamo</button></div></div><hr class="rule">
     <p class="muted small">Solo se presta del capital recuperado. Sin capital disponible (tras la reserva), no hay préstamo nuevo.</p>
     <h2>Con tu capital</h2>
@@ -369,7 +369,7 @@ function renderEquipo() {
       <div class="grow"><span class="title">${t[1]}</span>
       <p class="small muted">${t[2]}</p>
       <div class="row"><button class="btn small" onclick="quickChat('Hola ${t[1].split(" —")[0]}')">Hablar con ${t[1].split(" —")[0]}</button>
-      ${t[0] === "N" ? `<button class="btn gold small" onclick="openPagareForm()">Crear pagaré</button>` : ""}</div>
+      ${t[0] === "N" ? `<button class="btn primary small" onclick="openPagareForm()">Crear pagaré</button>` : ""}</div>
       </div></div>`).join("")}</div>
     <h2>Chat de la oficina</h2>
     <p class="small muted">Háblale al equipo como en una oficina de verdad: saluda, conversa o pide trabajo. Por ejemplo: «hola», «Rosa, ¿cómo van los cobros?» o «Norma, crea un pagaré».</p>
