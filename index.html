@@ -64,14 +64,11 @@
     <main id="view" class="view" aria-live="polite"></main>
 
     <nav class="tabbar" aria-label="Pantallas">
-      <button data-tab="oficina" class="tab active"><span class="tab-initial">O</span>Oficina</button>
-      <button data-tab="aprobaciones" class="tab"><span class="tab-initial">A</span>Aprobar<i id="badge-aprob" class="badge hidden"></i></button>
-      <button data-tab="clientes" class="tab"><span class="tab-initial">C</span>Clientes</button>
-      <button data-tab="prestamos" class="tab"><span class="tab-initial">P</span>Préstamos</button>
-      <button data-tab="cobros" class="tab"><span class="tab-initial">R</span>Cobros</button>
-      <button data-tab="caja" class="tab"><span class="tab-initial">J</span>Caja</button>
-      <button data-tab="equipo" class="tab"><span class="tab-initial">E</span>Equipo</button>
-      <button data-tab="reglamento" class="tab"><span class="tab-initial">§</span>Reglas</button>
+      <button data-tab="oficina" class="tab active"><svg class="tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 21h18"/><path d="M5 21V7l7-4 7 4v14"/><path d="M9 21v-6h6v6"/></svg>Oficina</button>
+      <button data-tab="cobros" class="tab"><svg class="tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>Cobros</button>
+      <button data-tab="prestamos" class="tab"><svg class="tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 2h9l5 5v15H6z"/><path d="M14 2v6h6"/><path d="M9 13h6M9 17h6"/></svg>Préstamos</button>
+      <button data-tab="caja" class="tab"><svg class="tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="12" cy="12" r="2.6"/><path d="M6 12h.01M18 12h.01"/></svg>Caja</button>
+      <button data-tab="mas" class="tab"><svg class="tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg>Más<i id="badge-aprob" class="badge hidden"></i></button>
     </nav>
   </div>
 
@@ -83,7 +80,7 @@
   </div>
   <div id="toast" class="toast hidden"></div>
 
-  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.1/dist/umd/supabase.js"></script>
   <script src="config.js"></script>
   <script src="app.js"></script>
 </body>

@@ -9,15 +9,52 @@
    - Interés cobrado: mitad capital, mitad personal del dueño.
    - Todo necesita aprobación del dueño del capital (lotes 8:00 a. m. / 9:00 p. m.).
    Auth + Postgres + RLS en Supabase (config.js + supabase/schema.sql).
-   Escrituras compuestas vía RPC (supabase/fase2-rpc.sql) con respaldo directo
-   respetando RLS mientras ese SQL no esté ejecutado. */
+   Fase 3 (jurado): cartera vieja sin tocar caja, interés acumulado por
+   fecha, anulación con reversa, idempotencia, cédula anti-duplicados,
+   semáforo/checklist exigidos, respaldo exportable. Escrituras SOLO vía RPC
+   (supabase/fase3-criticos.sql); sin respaldo directo de dinero. */
 
 const LADDER = [5000, 10000, 15000, 20000, 25000];
-const today = () => new Date().toISOString().slice(0, 10);
-const money = n => "RD$" + Math.round(Number(n) || 0).toLocaleString("es-DO");
+/* Fecha de negocio SIEMPRE en America/Santo_Domingo (igual que pc_today() en SQL),
+   aunque el móvil esté en otra zona. en-CA da YYYY-MM-DD. */
+const today = () => new Intl.DateTimeFormat("en-CA", {
+  timeZone: "America/Santo_Domingo", year: "numeric", month: "2-digit", day: "2-digit"
+}).format(new Date());
+const dateDO = ts => new Intl.DateTimeFormat("en-CA", {
+  timeZone: "America/Santo_Domingo", year: "numeric", month: "2-digit", day: "2-digit"
+}).format(new Date(ts));
+const hourDO = () => Number(new Intl.DateTimeFormat("en-GB", {
+  timeZone: "America/Santo_Domingo", hour: "2-digit", hourCycle: "h23"
+}).format(new Date()));
+/* Centavos visibles cuando existen (el motor cobra a centavos). */
+const money = n => { const v = Number(n) || 0;
+  return "RD$" + v.toLocaleString("es-DO", { minimumFractionDigits: Number.isInteger(v) ? 0 : 2, maximumFractionDigits: 2 }); };
+const round2 = v => Math.round(v * 100 + 1e-9) / 100;
 const num = n => Number(n) || 0;
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-function addMonths(dateStr, m) { const d = new Date(dateStr + "T12:00:00"); d.setMonth(d.getMonth() + m); return d.toISOString().slice(0, 10); }
+/* Suma meses con clamp y ANCLA de día: 31 ene +1 = 28 feb, +2 = 31 mar
+   (sin deriva). anchorDay = día original del vencimiento (loans.due_day). */
+function addMonths(dateStr, m, anchorDay) {
+  const [y, mo, d] = String(dateStr).slice(0, 10).split("-").map(Number);
+  const anchor = anchorDay || d;
+  const total = (y * 12 + (mo - 1)) + m;
+  const ny = Math.floor(total / 12), nm = total % 12;
+  const last = new Date(Date.UTC(ny, nm + 1, 0)).getUTCDate();
+  const nd = Math.min(anchor, last);
+  return `${ny}-${String(nm + 1).padStart(2, "0")}-${String(nd).padStart(2, "0")}`;
+}
+function normalizeCedula(v) { return String(v || "").replace(/\D/g, ""); }
+function fmtCedula(v) {
+  const d = normalizeCedula(v);
+  return d.length === 11 ? `${d.slice(0,3)}-${d.slice(3,10)}-${d.slice(10)}` : (v || "—");
+}
+function newIdempotencyKey() {
+  if (window.crypto && crypto.randomUUID) return crypto.randomUUID();
+  return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, c => {
+    const r = Math.random() * 16 | 0;
+    return (c === "x" ? r : (r & 0x3 | 0x8)).toString(16);
+  });
+}
 function daysBetween(a, b) { return Math.round((new Date(b + "T12:00:00") - new Date(a + "T12:00:00")) / 86400000); }
 function fmtDate(s) { if (!s) return "—"; const d = new Date(String(s).slice(0, 10) + "T12:00:00"); return d.toLocaleDateString("es-DO", { day: "numeric", month: "short", year: "numeric" }); }
 
@@ -63,59 +100,67 @@ function fail(prefix, error) {
   const msg = (error && (error.message || error.details)) || "error desconocido";
   toast(prefix + ": " + msg);
 }
-const rpcMissing = e => e && (e.code === "PGRST202" || e.code === "42883" ||
-  /function .* does not exist|could not find the function/i.test(e.message || ""));
 
 /* ---------- Carga de datos reales ---------- */
 async function loadData() {
-  const [profiles, clients, loans, payments, approvals, audit] = await Promise.all([
-    sb.from("profiles").select("*"),
+  const [directory, myProfile, clients, loans, payments, approvals, audit] = await Promise.all([
+    sb.from("owner_directory").select("id,display_name"),
+    sb.from("profiles").select("*").eq("id", currentUser),
     sb.from("clients").select("*").order("created_at", { ascending: false }),
     sb.from("loans").select("*").order("created_at", { ascending: false }),
     sb.from("payments").select("*").order("created_at", { ascending: true }),
     sb.from("approvals").select("*").order("created_at", { ascending: false }),
     sb.from("audit_log").select("*").order("created_at", { ascending: false }).limit(50)
   ]);
-  for (const r of [profiles, clients, loans, payments, approvals, audit]) {
+  for (const r of [directory, myProfile, clients, loans, payments, approvals, audit]) {
     if (r.error) throw r.error;
   }
   OWNERS = {};
   state = emptyState();
   state.chat = loadChat();
-  for (const p of profiles.data) {
-    OWNERS[p.id] = { id: p.id, name: p.display_name };
+  for (const p of directory.data) OWNERS[p.id] = { id: p.id, name: p.display_name };
+  /* Privacidad fase 4: solo MI caja llega al navegador; la del otro no. */
+  for (const p of myProfile.data) {
     state.cash[p.id] = { available: num(p.cash_available), personal: num(p.personal_accumulated) };
   }
   state.clients = clients.data.map(c => ({
-    id: c.id, name: c.full_name, phone: c.phone, address: c.address || "",
+    id: c.id, name: c.full_name, cedula: c.cedula || "", phone: c.phone, address: c.address || "",
     refs: c.references_text || "", traffic: c.traffic_light,
+    creditCheckedAt: c.credit_checked_at || "",
     completed: c.loans_completed || 0, notes: c.notes || "", createdBy: c.created_by
   }));
   state.loans = loans.data.map(l => ({
     id: l.id, clientId: l.client_id, owner: l.owner_id, modality: l.modality,
     principal: num(l.principal), balance: num(l.balance_capital),
-    interestPending: num(l.interest_pending), rate: num(l.rate_monthly),
+    interestPending: num(l.interest_pending),
+    interestAccruedThrough: l.interest_accrued_through || l.next_due_date,
+    rate: num(l.rate_monthly),
     method: l.interest_method, term: l.term_months || 0, start: l.start_date,
     nextDue: l.next_due_date, guarantee: l.guarantee_type, guarantor: l.guarantor_name || "",
-    signed: l.signed_papers, status: l.status,
+    signed: l.signed_papers, status: l.status, origin: l.origin || "nuevo",
+    dueDay: l.due_day || Number(String(l.next_due_date).slice(8, 10)),
+    guaranteeDescription: l.guarantee_description || "",
+    creditCheckedAt: l.credit_checked_at || "",
+    historySummary: l.history_summary || "",
     moraPaid: num(l.mora_paid), moraForgiven: num(l.mora_forgiven)
   }));
   state.payments = payments.data.map(p => ({
     id: p.id, loanId: p.loan_id, owner: p.owner_id, registeredBy: p.registered_by,
     date: p.paid_at, amount: num(p.amount), mora: num(p.mora_part),
     interest: num(p.interest_part), capital: num(p.capital_part),
-    receipt: p.receipt_number, voided: p.voided
+    receipt: p.receipt_number, voided: p.voided, voidReason: p.void_reason || "",
+    idempotencyKey: p.idempotency_key || ""
   }));
   state.approvals = approvals.data.map(a => ({
     id: a.id, owner: a.owner_id, type: a.type, loanId: a.loan_id, title: a.title,
     detail: a.detail || "", preparedBy: a.prepared_by, verified: a.verified_by,
-    status: a.status, date: String(a.created_at).slice(0, 10)
+    status: a.status, date: dateDO(a.created_at)
   }));
   state.audit = audit.data.map(a => ({
-    id: a.id, date: String(a.created_at).slice(0, 10), actor: a.actor_id,
+    id: a.id, date: dateDO(a.created_at), actor: a.actor_id,
     action: a.action, detail: a.detail || ""
   }));
-  return profiles.data.some(p => p.id === currentUser);
+  return myProfile.data.some(p => p.id === currentUser);
 }
 async function refresh(goTab) {
   try {
@@ -124,10 +169,23 @@ async function refresh(goTab) {
     render();
   } catch (e) { fail("No se pudieron cargar los datos", e); }
 }
+/* Solo eventos de lista blanca (exportar/pagaré). La auditoría de dinero la
+   escriben las RPC por dentro: la app no puede inventar acciones. */
 async function writeAudit(action, detail) {
-  const { error } = await sb.from("audit_log")
-    .insert({ actor_id: currentUser, action, detail: detail || null });
+  const { error } = await sb.rpc("log_client_event", { p_action: action, p_detail: detail || null });
   if (error) console.warn("audit_log:", error.message);
+}
+/* Confirmación formal antes de mover dinero o decidir. */
+function confirmAction(title, message, confirmLabel) {
+  return new Promise(resolve => {
+    openModal(`<h2>${esc(title)}</h2><p class="small">${esc(message)}</p>
+      <div class="row">
+        <button class="btn primary grow" id="confirm-yes">${esc(confirmLabel || "Sí, confirmar")}</button>
+        <button class="btn grow" id="confirm-no">Cancelar</button>
+      </div>`);
+    document.getElementById("confirm-yes").onclick = () => { closeModal(); resolve(true); };
+    document.getElementById("confirm-no").onclick = () => { closeModal(); resolve(false); };
+  });
 }
 
 /* Chat del equipo: notas locales de este móvil (no son datos de la empresa). */
@@ -147,7 +205,22 @@ function activeLoanOfClient(clientId) {
 }
 function monthlyInterest(loan) {
   const base = loan.method === "fijo" ? loan.principal : loan.balance;
-  return Math.round(base * loan.rate / 100);
+  return Math.round(base * loan.rate + 1e-9) / 100; /* round(...,2) igual que pc_monthly_interest */
+}
+/* Interés por fecha: interestPending es lo acumulado hasta
+   interestAccruedThrough; se suman los períodos mensuales completos
+   vencidos después de esa fecha. RD$10,000 al 10% con 6 meses sin pagar:
+   1,000 guardado + 5 períodos = RD$6,000. */
+function periodsAfter(through, asOf, anchorDay) {
+  if (!through || !asOf) return 0;
+  let n = 0;
+  while (n < 600 && addMonths(through, n + 1, anchorDay) <= asOf) n++;
+  return n;
+}
+function effectiveInterest(loan, asOf) {
+  if (!loan || loan.status !== "activo") return loan ? loan.interestPending : 0;
+  return loan.interestPending +
+    periodsAfter(loan.interestAccruedThrough, asOf || today(), loan.dueDay) * monthlyInterest(loan);
 }
 function moraDue(loan) {
   if (loan.modality !== "nueva" || loan.status !== "activo") return 0;
@@ -169,10 +242,14 @@ function ownerStats(owner) {
   const capitalRecovered = pays.reduce((s, p) => s + p.capital, 0);
   const interestCollected = pays.reduce((s, p) => s + p.interest, 0);
   const totalCapital = inStreet + cashOf(owner).available;
-  const reserve = Math.round(totalCapital * 0.10);
+  const reserve = Math.round(totalCapital * 10) / 100; /* round(...,2) como SQL */
   const lendable = Math.max(0, cashOf(owner).available - reserve);
   const overdue = loans.filter(l => daysBetween(l.nextDue, today()) > 3);
   return { loans, inStreet, capitalRecovered, interestCollected, totalCapital, reserve, lendable, overdue };
+}
+function isLatestPayment(p) {
+  return !state.payments.some(x => x.loanId === p.loanId && !x.voided &&
+    state.payments.indexOf(x) > state.payments.indexOf(p));
 }
 function nextReceipt() {
   let max = 0;
@@ -203,11 +280,17 @@ function loanCard(l, showPay) {
     <div class="progress"><i style="width:${paidPct}%"></i></div>
     <table>
       <tr><td>Saldo capital</td><td><b>${money(l.balance)}</b> de ${money(l.principal)}</td></tr>
-      <tr><td>Interés pendiente</td><td>${money(l.interestPending)}</td></tr>
+      <tr><td>Interés acumulado a hoy</td><td>${money(effectiveInterest(l))}</td></tr>
       ${l.modality === "nueva" ? `<tr><td>Mora (RD$50/sem, gracia 3d, tope RD$500)</td><td class="${mora ? "amber" : ""}">${money(mora)}</td></tr>` : ""}
       <tr><td>${l.modality === "vieja" ? "Próximo interés" : "Próxima cuota"}</td>
           <td class="${late > 3 ? "red" : ""}">${fmtDate(l.nextDue)}${late > 0 && l.status === "activo" ? ` · ${late} día(s) de atraso` : ""}</td></tr>
     </table>
+    ${l.historySummary ? `<p class="small muted">Historial cargado: ${esc(l.historySummary)}</p>` : ""}
+    ${l.guaranteeDescription ? `<p class="small muted">Garantía en custodia: ${esc(l.guaranteeDescription)}</p>` : ""}
+    ${(l.status === "borrador" || l.status === "pendiente") && l.owner === currentUser ? `<div class="row" style="margin-top:10px">
+      ${l.status === "borrador" ? `<button class="btn primary small" onclick="loanForm('${l.clientId}','${l.id}')">Editar y reenviar</button>` : ""}
+      <button class="btn danger small" onclick="cancelLoanRequest('${l.id}')">Cancelar solicitud</button>
+    </div>` : ""}
     ${showPay && l.status === "activo" ? `<div class="row" style="margin-top:10px">
       <button class="btn primary small" onclick="payForm('${l.id}')">Registrar pago</button>
       <button class="btn small" onclick="reminder('${l.id}')">Mensaje de Rosa</button>
@@ -216,6 +299,43 @@ function loanCard(l, showPay) {
   </div>`;
 }
 
+function lastExportAt() {
+  try { return localStorage.getItem("pc_last_export_" + currentUser) || ""; } catch (e) { return ""; }
+}
+function exportReminderCard() {
+  const last = lastExportAt();
+  const days = last ? daysBetween(last, today()) : null;
+  if (last && days < 7) return "";
+  return `<div class="card alert"><b>Respaldo de la empresa</b>
+    <p class="small muted">${last ? `Tu último respaldo fue hace ${days} día(s).` : "Nunca has exportado un respaldo."}
+    El plan gratuito no garantiza copias: descarga el respaldo semanal y guárdalo fuera de la app.</p>
+    <button class="btn primary small" onclick="exportBackup()">Exportar respaldo ahora</button></div>`;
+}
+function puestaEnMarchaCard(s) {
+  const cash = cashOf(currentUser).available;
+  const hasClients = state.clients.length > 0;
+  const hasLoans = state.loans.some(l => l.owner === currentUser);
+  if (cash > 0 && hasClients && hasLoans && lastExportAt()) return "";
+  const libre = s.lendable;
+  return `<div class="card"><b>Puesta en marcha de tu caja</b>
+    <p class="small muted">Reconciliación de tu capital: disponible libre ${money(libre)}
+    + reserva 10% ${money(s.reserve)} + capital en la calle ${money(s.inStreet)}
+    = capital total ${money(s.totalCapital)}. La reserva vive dentro de tu caja y no se presta.</p>
+    <table>
+      <tr><td>${hasClients ? "✓" : "1."} Clientes con cédula</td><td>${state.clients.length} expediente(s)</td></tr>
+      <tr><td>${hasLoans ? "✓" : "2."} Cartera cargada</td><td>${s.loans.length} préstamo(s) activo(s) tuyos</td></tr>
+      <tr><td>${cash > 0 ? "✓" : "3."} Caja inicial ajustada</td><td>${money(cash)} en caja</td></tr>
+      <tr><td>${lastExportAt() ? "✓" : "4."} Primer respaldo exportado</td><td>${lastExportAt() ? fmtDate(lastExportAt()) : "pendiente"}</td></tr>
+    </table>
+    <div class="row">
+      <button class="btn primary small" onclick="clientForm()">+ Cliente con cédula</button>
+      <button class="btn primary small" onclick="loadExistingForm()">Cargar cartera vieja</button>
+      <button class="btn small" onclick="go('caja')">Ajustar mi caja</button>
+      <button class="btn small" onclick="exportBackup()">Exportar respaldo</button>
+    </div>
+    <p class="small muted">Cargar cartera vieja no descuenta tu caja ni crea capital ficticio:
+    el dinero de esos préstamos salió antes de la app.</p></div>`;
+}
 function renderOficina() {
   const s = ownerStats(currentUser);
   const other = otherOwnerId();
@@ -230,6 +350,8 @@ function renderOficina() {
       <div class="kpi"><div class="label">Capital recuperado</div><div class="value">${money(s.capitalRecovered)}</div><div class="sub">Vuelve completo a tu empresa</div></div>
       <div class="kpi"><div class="label">Interés cobrado</div><div class="value">${money(s.interestCollected)}</div><div class="sub">Mitad capital · mitad personal (${money(cashOf(currentUser).personal)})</div></div>
     </div>
+    ${puestaEnMarchaCard(s)}
+    ${exportReminderCard()}
     ${pending ? `<div class="card alert"><b>${pending} aprobación(es) esperando tu sí</b>
       <p class="small muted">Lotes 8:00 a. m. y 9:00 p. m. Nada se ejecuta sin tu aprobación.</p>
       <button class="btn primary small" onclick="go('aprobaciones')">Revisar lote</button></div>` : ""}
@@ -272,10 +394,14 @@ function renderClientes() {
       const active = activeLoanOfClient(c.id);
       return `<div class="item">
         <div class="row between"><span class="title">${esc(c.name)}</span>${trafficPill(c.traffic)}</div>
-        <p class="small muted">${esc(c.phone)} · ${esc(c.address || "")}</p>
+        <p class="small muted">Cédula ${esc(fmtCedula(c.cedula))} · ${esc(c.phone)} · ${esc(c.address || "")}
+        ${c.creditCheckedAt ? ` · reporte verificado ${fmtDate(c.creditCheckedAt)}` : ""}</p>
+        ${normalizeCedula(c.cedula).length !== 11 ? `<p class="small amber">Falta su cédula: sin cédula no se le puede prestar ni cargar deuda.</p>` : ""}
         <p class="small">Escalera: límite <b>${money(clientLimit(c))}</b> · préstamos saldados: ${c.completed || 0}
         ${active ? `<br><span class="amber">Deuda ${esc(active.status)} con ${esc(ownerName(active.owner))}: ${money(active.balance)} — no puede deberle al otro.</span>` : `<br><span class="green">Sin deuda activa.</span>`}</p>
-        <div class="row"><button class="btn small" onclick="loanForm('${c.id}')">Nuevo préstamo</button></div>
+        <div class="row"><button class="btn small" onclick="loanForm('${c.id}')">Nuevo préstamo</button>
+        <button class="btn small" onclick="loadExistingForm('${c.id}')">Cargar deuda vieja</button>
+        <button class="btn ghost small" onclick="editClientForm('${c.id}')">${normalizeCedula(c.cedula).length === 11 ? "Editar cédula/semáforo" : "Completar cédula"}</button></div>
       </div>`; }).join("") : `<div class="empty">Aún no hay clientes. Pepe abre el primer expediente con «+ Cliente».</div>`}</div>`;
 }
 
@@ -286,6 +412,7 @@ function renderPrestamos() {
   view.innerHTML = `<div class="eyebrow">Cartera · Norma prepara los papeles</div>
     <div class="row between"><h1>Préstamos</h1>
     <div class="row"><button class="btn primary small" onclick="openPagareForm()">Crear pagaré</button>
+    <button class="btn small" onclick="loadExistingForm()">Cargar cartera vieja</button>
     <button class="btn primary small" onclick="loanForm()">+ Préstamo</button></div></div><hr class="rule">
     <p class="muted small">Solo se presta del capital recuperado. Sin capital disponible (tras la reserva), no hay préstamo nuevo.</p>
     <h2>Con tu capital</h2>
@@ -338,6 +465,12 @@ function renderCaja() {
         <label class="field">Motivo<input name="reason" placeholder="Ej.: capital recuperado al cargar la cartera" required></label>
         <button class="btn primary">Guardar ajuste de caja</button>
       </form></div>
+    <div class="card"><b>Respaldo exportable</b>
+      <p class="small muted">Descarga JSON completo de la empresa y CSV de clientes, préstamos y pagos.
+      Guárdalo fuera del móvil (correo, nube o computadora). Hazlo cada semana.</p>
+      <div class="row"><button class="btn primary small" onclick="exportBackup()">Exportar respaldo</button>
+      <button class="btn small" onclick="exportCsvs()">Exportar CSV</button></div>
+      <p class="small muted">Último respaldo en este móvil: ${lastExportAt() ? fmtDate(lastExportAt()) : "nunca"}.</p></div>
     <h2>Pagos y recibos</h2>
     <div class="list">${pays.length ? pays.map(p => {
       const l = loanById(p.loanId); const c = l ? clientById(l.clientId) : null;
@@ -345,7 +478,10 @@ function renderCaja() {
         <span class="pill">${esc(p.receipt)}</span></div>
         <p class="small muted">${fmtDate(p.date)} · registró ${esc(ownerName(p.registeredBy))}${p.voided ? " · ANULADO" : ""}</p>
         <p class="small">Capital ${money(p.capital)} · Interés ${money(p.interest)} (mitad capital / mitad personal) · Mora ${money(p.mora)}</p>
-        <button class="btn small" onclick="showReceipt('${p.id}')">Ver recibo</button></div>`;
+        <div class="row"><button class="btn small" onclick="showReceipt('${p.id}')">Ver recibo</button>
+        ${!p.voided && p.owner === currentUser && isLatestPayment(p)
+          ? `<button class="btn danger small" onclick="voidPaymentForm('${p.id}')">Anular pago</button>` : ""}
+        </div>${p.voided && p.voidReason ? `<p class="small muted">Motivo de anulación: ${esc(p.voidReason)}</p>` : ""}</div>`;
     }).join("") : `<div class="empty">Sin pagos todavía.</div>`}</div>`}`;
 }
 
@@ -440,13 +576,16 @@ function renderReglamento() {
     <div class="card"><b>Tu sesión</b>
       <p class="small muted">Entras como ${esc(ownerName(currentUser))}. Los datos viven en Supabase y se sincronizan entre los dos móviles.</p>
       <div class="row">
+        <button class="btn primary small" onclick="exportBackup()">Exportar respaldo</button>
         <button class="btn small" onclick="refresh()">Actualizar datos</button>
         <button class="btn danger small" onclick="signOut()">Cerrar sesión</button>
       </div></div>`;
 }
 
+const MAS_TABS = ["aprobaciones", "clientes", "equipo", "reglamento"];
 function render() {
-  document.querySelectorAll(".tab").forEach(b => b.classList.toggle("active", b.dataset.tab === tab));
+  document.querySelectorAll(".tab").forEach(b => b.classList.toggle("active",
+    b.dataset.tab === tab || (b.dataset.tab === "mas" && MAS_TABS.includes(tab))));
   const pending = state.approvals.filter(a => a.owner === currentUser && a.status === "pendiente").length;
   const badge = document.getElementById("badge-aprob");
   badge.textContent = pending; badge.classList.toggle("hidden", !pending);
@@ -457,111 +596,238 @@ function render() {
   window.scrollTo(0, 0);
 }
 function go(t) { tab = t; render(); }
+function openMas() {
+  const pending = state.approvals.filter(a => a.owner === currentUser && a.status === "pendiente").length;
+  const item = (t, label, sub) => `<button class="mas-item ${tab === t ? "active" : ""}" onclick="closeModal();go('${t}')">
+    <span>${label}</span><small>${sub}</small></button>`;
+  openModal(`<h2>Más</h2><div class="mas-list">
+    ${item("aprobaciones", "Aprobaciones" + (pending ? ` (${pending})` : ""), "Lotes 8:00 a. m. y 9:00 p. m.")}
+    ${item("clientes", "Clientes", "Expedientes de Pepe y semáforo de Vera")}
+    ${item("equipo", "Equipo", "Chat con Lumen, Vera, Norma, Rosa, Clara y Pepe")}
+    ${item("reglamento", "Reglamento", "Las reglas de la empresa")}
+  </div>`);
+}
 
 /* ---------- Acciones (escrituras reales) ---------- */
 async function decideApproval(id, decision) {
   const a = state.approvals.find(x => x.id === id);
   if (!a || a.owner !== currentUser) return toast("Solo el dueño del capital aprueba lo suyo.");
-  if (busy) return; busy = true;
+  const labels = { aprobada: "Aprobar y desembolsar", rechazada: "Rechazar", cambiar: "Devolver a edición" };
+  const ok = await confirmAction(labels[decision] + " — ¿seguro?",
+    decision === "aprobada" ? `Se activa «${a.title}» y el desembolso sale de tu caja.`
+    : decision === "rechazada" ? `Se rechaza «${a.title}». El cliente queda libre.`
+    : `«${a.title}» vuelve a borrador editable en Préstamos. El cliente no queda bloqueado.`,
+    labels[decision]);
+  if (!ok || busy) return;
+  busy = true;
   try {
     const rpc = await sb.rpc("decide_approval", { p_approval_id: id, p_decision: decision });
-    if (rpc.error && !rpcMissing(rpc.error)) throw rpc.error;
-    if (rpc.error) { // respaldo directo (RLS: solo tu capital)
-      const upd = await sb.from("approvals")
-        .update({ status: decision, decided_at: new Date().toISOString() }).eq("id", id).select();
-      if (upd.error) throw upd.error;
-      if (!upd.data.length) throw new Error("RLS no permitió decidir esta aprobación");
-      if (a.type === "prestamo" && a.loanId) {
-        const l = loanById(a.loanId);
-        if (l && decision === "aprobada") {
-          if (cashOf(currentUser).available < l.principal)
-            throw new Error("Tu caja no cubre el desembolso; ajusta tu caja primero");
-          const lu = await sb.from("loans").update({ status: "activo" }).eq("id", l.id).select();
-          if (lu.error) throw lu.error;
-          const pu = await sb.from("profiles")
-            .update({ cash_available: cashOf(currentUser).available - l.principal })
-            .eq("id", currentUser).select();
-          if (pu.error) throw pu.error;
-        } else if (l && decision === "rechazada") {
-          const lu = await sb.from("loans").update({ status: "rechazado" }).eq("id", l.id).select();
-          if (lu.error) throw lu.error;
-        }
-      }
-      await writeAudit(`${decision === "aprobada" ? "Aprobó" : decision === "rechazada" ? "Rechazó" : "Pidió cambiar"}: ${a.title}`, "");
-    }
-    await refresh();
+    if (rpc.error) throw rpc.error;
+    await refresh(decision === "cambiar" ? "prestamos" : undefined);
     toast(decision === "aprobada" ? "Aprobado y registrado"
       : decision === "rechazada" ? "Rechazado y registrado"
-      : "Anotado: Lumen lo ajusta y vuelve en el próximo lote.");
+      : "Devuelto a edición: corrígelo en Préstamos y reenvíalo.");
   } catch (e) { fail("No se pudo decidir", e); }
   busy = false;
 }
+async function cancelLoanRequest(loanId) {
+  const l = loanById(loanId);
+  if (!l || l.owner !== currentUser) return;
+  const ok = await confirmAction("Cancelar solicitud",
+    "La solicitud se cancela sin desembolsar y el cliente queda libre.", "Sí, cancelar");
+  if (!ok || busy) return;
+  busy = true;
+  try {
+    const rpc = await sb.rpc("cancel_loan_request", { p_loan_id: loanId });
+    if (rpc.error) throw rpc.error;
+    await refresh("prestamos"); toast("Solicitud cancelada");
+  } catch (e) { fail("No se pudo cancelar", e); }
+  busy = false;
+}
 
+function cedulaWarning(input) {
+  const d = normalizeCedula(input.value);
+  const dup = state.clients.find(c => normalizeCedula(c.cedula) === d && d.length === 11);
+  const el = document.getElementById("cedula-warning");
+  if (el) el.innerHTML = dup
+    ? `<div class="card alert small">Esa cédula ya es de <b>${esc(dup.name)}</b>. Es el mismo cliente: no lo dupliques, usa su expediente.</div>`
+    : d && d.length !== 11 ? `<div class="card alert small">La cédula debe tener 11 dígitos (llevas ${d.length}).</div>` : "";
+}
 function clientForm() {
   openModal(`<h2>Nuevo cliente — expediente de Pepe</h2>
     <form onsubmit="return saveClient(event)">
       <label class="field">Nombre completo<input name="name" required></label>
+      <label class="field">Cédula (obligatoria, 11 dígitos)
+        <input name="cedula" required inputmode="numeric" placeholder="000-0000000-0" oninput="cedulaWarning(this)"></label>
+      <div id="cedula-warning"></div>
       <label class="field">Teléfono / WhatsApp<input name="phone" required inputmode="tel"></label>
       <label class="field">Dirección<input name="address"></label>
       <label class="field">Referencias<input name="refs" placeholder="Nombre y teléfono"></label>
       <label class="field">Semáforo de Vera
         <select name="traffic"><option value="verde">Verde</option>
         <option value="amarillo" selected>Amarillo (sin verificar)</option>
-        <option value="rojo">Rojo</option></select></label>
-      <p class="small muted">Cliente nuevo empieza en máximo RD$5,000. Se guarda solo fecha y conclusión de la verificación de crédito, nunca su clave.</p>
+        <option value="rojo">Rojo — no se le presta</option></select></label>
+      <label class="field">Reporte de crédito verificado en vivo (fecha, si ya se vio)
+        <input name="creditCheckedAt" type="date"></label>
+      <p class="small muted">Cliente nuevo empieza en máximo RD$5,000. La cédula evita duplicados que rompan
+      la regla de una sola deuda. Se guarda solo fecha y conclusión del reporte, nunca su clave.</p>
       <button class="btn primary big">Guardar cliente</button>
     </form>`);
 }
 async function saveClient(ev) {
   ev.preventDefault();
-  if (busy) return false; busy = true;
+  if (busy) return false;
   const f = new FormData(ev.target);
+  const cedula = normalizeCedula(f.get("cedula"));
+  if (cedula.length !== 11) { toast("Cédula obligatoria: 11 dígitos."); return false; }
+  const dup = state.clients.find(c => normalizeCedula(c.cedula) === cedula);
+  if (dup) { toast(`Esa cédula ya es de ${dup.name}. No lo dupliques.`); return false; }
+  busy = true;
   try {
-    const { data, error } = await sb.from("clients").insert({
-      full_name: f.get("name").trim(), phone: f.get("phone").trim(),
-      address: f.get("address").trim() || null,
-      references_text: f.get("refs").trim() || null,
-      traffic_light: f.get("traffic"), created_by: currentUser
-    }).select().single();
-    if (error) throw error;
-    await writeAudit("Pepe abrió expediente", data.full_name);
+    const rpc = await sb.rpc("create_client", {
+      p_full_name: f.get("name").trim(), p_cedula: f.get("cedula").trim(),
+      p_phone: f.get("phone").trim(), p_address: f.get("address").trim() || null,
+      p_references: f.get("refs").trim() || null, p_traffic: f.get("traffic"),
+      p_credit_checked_at: f.get("creditCheckedAt") || null, p_notes: null
+    });
+    if (rpc.error) throw rpc.error;
     closeModal(); await refresh("clientes"); toast("Cliente guardado en el expediente de Pepe");
   } catch (e) { fail("No se pudo guardar el cliente", e); }
   busy = false;
   return false;
 }
+function editClientForm(clientId) {
+  const c = clientById(clientId);
+  if (!c) return;
+  openModal(`<h2>Expediente de ${esc(c.name)}</h2>
+    <form onsubmit="return saveClientEdit(event,'${c.id}')">
+      <label class="field">Cédula (11 dígitos)
+        <input name="cedula" required inputmode="numeric" value="${esc(fmtCedula(c.cedula) === "—" ? "" : fmtCedula(c.cedula))}"
+        placeholder="000-0000000-0" oninput="cedulaWarning(this)"></label>
+      <div id="cedula-warning"></div>
+      <label class="field">Semáforo de Vera
+        <select name="traffic">
+          <option value="verde" ${c.traffic === "verde" ? "selected" : ""}>Verde</option>
+          <option value="amarillo" ${c.traffic === "amarillo" ? "selected" : ""}>Amarillo</option>
+          <option value="rojo" ${c.traffic === "rojo" ? "selected" : ""}>Rojo — no se le presta</option>
+        </select></label>
+      <label class="field">Reporte de crédito verificado en vivo (fecha)
+        <input name="creditCheckedAt" type="date" value="${esc(c.creditCheckedAt || "")}"></label>
+      <button class="btn primary big">Guardar expediente</button>
+    </form>`);
+}
+async function saveClientEdit(ev, clientId) {
+  ev.preventDefault();
+  if (busy) return false;
+  const f = new FormData(ev.target);
+  const cedula = normalizeCedula(f.get("cedula"));
+  if (cedula.length !== 11) { toast("Cédula obligatoria: 11 dígitos."); return false; }
+  const dup = state.clients.find(c => c.id !== clientId && normalizeCedula(c.cedula) === cedula);
+  if (dup) { toast(`Esa cédula ya es de ${dup.name}.`); return false; }
+  busy = true;
+  try {
+    const rpc = await sb.rpc("update_client", {
+      p_client_id: clientId, p_cedula: f.get("cedula").trim(),
+      p_traffic: f.get("traffic"), p_credit_checked_at: f.get("creditCheckedAt") || null
+    });
+    if (rpc.error) throw rpc.error;
+    closeModal(); await refresh("clientes"); toast("Expediente actualizado");
+  } catch (e) { fail("No se pudo actualizar", e); }
+  busy = false;
+  return false;
+}
+/* Checklist de garantía por nivel (UI; el servidor lo vuelve a exigir). */
+function checklistFields(c) {
+  return `<fieldset class="checklist"><legend>Checklist de Norma y Vera</legend>
+    <label class="checkline"><input type="checkbox" name="cedulaPhoto" required>
+      <span>Foto de cédula recibida y guardada en el expediente</span></label>
+    <label class="checkline"><input type="checkbox" name="refsConfirmed" required>
+      <span>Referencias confirmadas</span></label>
+    <label class="field">Reporte de crédito verificado en vivo (fecha; obligatorio desde RD$5,001)
+      <input name="creditCheckedAt" type="date" value="${esc((c && c.creditCheckedAt) || "")}"></label>
+    <label class="field">Descripción de la garantía en custodia (si hay)
+      <input name="guaranteeDescription" placeholder="Ej.: matrícula y acto de venta originales…"></label>
+  </fieldset>`;
+}
+function validateChecklist(amount, client, guarantee, guarantor, f, existing) {
+  if (!existing && client.traffic === "rojo") return "Vera marcó rojo: no se le presta a este cliente.";
+  if (normalizeCedula(client.cedula).length !== 11) return "El cliente no tiene cédula: complétala en Clientes primero.";
+  if (!f.get("cedulaPhoto")) return "Checklist: falta foto de cédula recibida.";
+  if (!f.get("refsConfirmed")) return "Checklist: faltan referencias confirmadas.";
+  if (!f.get("signed")) return "Sin firma de los dos papeles no se entrega dinero.";
+  if (amount > 5000 && !f.get("creditCheckedAt"))
+    return "Desde RD$5,001 el checklist exige reporte de crédito verificado en vivo (fecha).";
+  if (amount > 25000 && guarantee !== "garantia_real")
+    return "Más de RD$25,000 solo con garantía real en mano o notario.";
+  if (amount >= 20000 && amount <= 25000 && !["fiador","garantia_mano","garantia_real"].includes(guarantee))
+    return "Desde RD$20,000: fiador solidario o garantía en mano.";
+  if (!existing && client.traffic === "amarillo" && amount > 5000 &&
+      !["fiador","garantia_mano","garantia_real"].includes(guarantee))
+    return "Vera marcó amarillo: desde RD$5,001 exige fiador o garantía.";
+  if (guarantee === "fiador" && !guarantor) return "Falta el nombre del fiador solidario.";
+  if (["garantia_mano","garantia_real"].includes(guarantee) &&
+      !(f.get("guaranteeDescription") || "").trim())
+    return "Describe la garantía que queda en custodia.";
+  return "";
+}
 
-function loanForm(clientId) {
+function guaranteeOptions(selected) {
+  const opts = [
+    ["papeles", "Dos papeles + foto de cédula + referencias"],
+    ["reporte", "Lo anterior + reporte de crédito en vivo"],
+    ["fiador", "Fiador solidario firmando"],
+    ["garantia_mano", "Garantía en mano"],
+    ["garantia_real", "Garantía real en mano / notario"]
+  ];
+  return opts.map(o => `<option value="${o[0]}" ${o[0] === selected ? "selected" : ""}>${o[1]}</option>`).join("");
+}
+function loanForm(clientId, editLoanId) {
   if (!state.clients.length) return toast("Primero registra un cliente en Clientes.");
+  const edit = editLoanId ? loanById(editLoanId) : null;
   const options = state.clients.map(c =>
-    `<option value="${c.id}" ${c.id === clientId ? "selected" : ""}>${esc(c.name)} — límite ${money(clientLimit(c))}</option>`).join("");
-  openModal(`<h2>Nuevo préstamo con tu capital</h2>
+    `<option value="${c.id}" ${c.id === (clientId || (edit && edit.clientId)) ? "selected" : ""}>${esc(c.name)} — límite ${money(clientLimit(c))} · ${esc(c.traffic)}</option>`).join("");
+  const c0 = clientById(clientId || (edit && edit.clientId)) || state.clients[0];
+  openModal(`<h2>${edit ? "Corregir solicitud" : "Nuevo préstamo"} con tu capital</h2>
     <p class="small muted">Dueño del capital: <b>${esc(ownerName(currentUser))}</b>. Queda pendiente de tu aprobación en el lote; Norma prepara los dos papeles y sin firma no se entrega.</p>
-    <form onsubmit="return saveLoan(event)">
-      <label class="field">Cliente<select name="clientId" required onchange="loanWarnings(this.form)">${options}</select></label>
-      <label class="field">Monto (RD$)<input name="amount" type="number" min="500" step="100" required oninput="loanWarnings(this.form)"></label>
+    <form onsubmit="return saveLoan(event${edit ? `,'${edit.id}'` : ""})">
+      <label class="field">Cliente<select name="clientId" required ${edit ? "disabled" : ""} onchange="loanClientPicked(this.form)">${options}</select></label>
+      ${edit ? `<input type="hidden" name="clientId" value="${edit.clientId}">` : ""}
+      <label class="field">Monto (RD$)<input name="amount" type="number" min="500" step="100" required
+        value="${edit ? Math.round(edit.principal) : ""}" oninput="loanWarnings(this.form)"></label>
       <div id="loan-warnings"></div>
       <label class="field">Modalidad
-        <select name="modality"><option value="nueva">Nueva — cuotas a plazo</option>
-        <option value="vieja">Vieja — interés mensual, abonos según pueda, sin mora</option></select></label>
-      <label class="field">Plazo (meses, modalidad nueva)<input name="term" type="number" min="1" max="24" value="3"></label>
-      <label class="field">Interés mensual % (según cliente)<input name="rate" type="number" min="0" max="50" step="0.5" value="10" required></label>
-      <label class="field">Método de interés
-        <select name="method"><option value="restante">Sobre capital restante</option>
-        <option value="fijo">Fijo sobre monto inicial</option></select></label>
-      <label class="field">Garantía / respaldo
-        <select name="guarantee">
-          <option value="papeles">Dos papeles + foto de cédula + referencias</option>
-          <option value="reporte">Lo anterior + reporte de crédito en vivo</option>
-          <option value="fiador">Fiador solidario firmando</option>
-          <option value="garantia_mano">Garantía en mano</option>
-          <option value="garantia_real">Garantía real en mano / notario</option>
+        <select name="modality">
+          <option value="nueva" ${edit && edit.modality === "nueva" ? "selected" : ""}>Nueva — cuotas a plazo</option>
+          <option value="vieja" ${edit && edit.modality === "vieja" ? "selected" : ""}>Vieja — interés mensual, abonos según pueda, sin mora</option>
         </select></label>
-      <label class="field">Nombre del fiador (si aplica)<input name="guarantor"></label>
+      <label class="field">Plazo (meses, modalidad nueva)<input name="term" type="number" min="1" max="24" value="${edit && edit.term ? edit.term : 3}"></label>
+      <label class="field">Interés mensual % (según cliente)<input name="rate" type="number" min="0" max="50" step="0.5" value="${edit ? edit.rate : 10}" required></label>
+      <label class="field">Método de interés
+        <select name="method">
+          <option value="restante" ${!edit || edit.method === "restante" ? "selected" : ""}>Sobre capital restante</option>
+          <option value="fijo" ${edit && edit.method === "fijo" ? "selected" : ""}>Fijo sobre monto inicial</option>
+        </select></label>
+      <label class="field">Garantía / respaldo
+        <select name="guarantee" onchange="loanWarnings(this.form)">${guaranteeOptions(edit ? edit.guarantee : "papeles")}</select></label>
+      <label class="field">Nombre del fiador (si aplica)<input name="guarantor" value="${esc(edit ? edit.guarantor : "")}"></label>
+      ${checklistFields(c0)}
       <label class="checkline"><input type="checkbox" name="signed" required>
         <span>El cliente acepta firmar los dos papeles y las reglas. Si no, bien puede ir con otro prestamista.</span></label>
-      <button class="btn primary big">Enviar a aprobación</button>
+      <button class="btn primary big">${edit ? "Reenviar a aprobación" : "Enviar a aprobación"}</button>
     </form>`);
+  const form = document.querySelector("#modal-body form");
+  if (form) {
+    if (edit) {
+      form.guaranteeDescription.value = edit.guaranteeDescription || "";
+      if (edit.creditCheckedAt) form.creditCheckedAt.value = edit.creditCheckedAt;
+    }
+    loanWarnings(form);
+  }
+}
+function loanClientPicked(form) {
+  const c = clientById(form.clientId.value);
+  if (c && form.creditCheckedAt) form.creditCheckedAt.value = c.creditCheckedAt || "";
+  loanWarnings(form);
 }
 function loanWarnings(form) {
   const amount = Number(form.amount.value) || 0;
@@ -570,64 +836,54 @@ function loanWarnings(form) {
   const req = guaranteeRequirement(amount);
   let html = "";
   if (amount > 0) html += `<div class="card ${req.needs.length ? "alert" : "good"} small"><b>Garantía ${req.level}:</b> ${req.text}</div>`;
+  if (c && c.traffic === "rojo") html += `<div class="card alert small"><b>Vera marcó rojo:</b> no se le presta a este cliente.</div>`;
+  if (c && c.traffic === "amarillo" && amount > 5000) html += `<div class="card alert small"><b>Amarillo:</b> desde RD$5,001 exige fiador o garantía, además del reporte en vivo.</div>`;
+  if (c && normalizeCedula(c.cedula).length !== 11) html += `<div class="card alert small">Este cliente no tiene cédula registrada. Complétala en Clientes antes de prestar.</div>`;
   if (c && amount > clientLimit(c)) html += `<div class="card alert small">Supera su escalera (${money(clientLimit(c))}). Solo con garantía real en mano y tu aprobación consciente como excepción.</div>`;
   if (amount > s.lendable) html += `<div class="card alert small">Supera tu disponible tras reserva (${money(s.lendable)}). Regla: solo se presta del capital recuperado. Ajusta tu caja en Caja si ya recuperaste más.</div>`;
   if (c && activeLoanOfClient(c.id)) html += `<div class="card alert small">Ya tiene deuda activa con ${esc(ownerName(activeLoanOfClient(c.id).owner))}. Una sola deuda por cliente.</div>`;
-  document.getElementById("loan-warnings").innerHTML = html;
+  const el = document.getElementById("loan-warnings");
+  if (el) el.innerHTML = html;
 }
-async function saveLoan(ev) {
+async function saveLoan(ev, editLoanId) {
   ev.preventDefault();
   if (busy) return false;
   const f = new FormData(ev.target);
   const client = clientById(f.get("clientId"));
   const amount = Number(f.get("amount"));
   const guarantee = f.get("guarantee");
-  const req = guaranteeRequirement(amount);
+  const guarantor = (f.get("guarantor") || "").trim();
   const active = activeLoanOfClient(client.id);
-  if (active) { toast(`Ya debe a ${ownerName(active.owner)}. Una sola deuda activa.`); return false; }
+  if (active && active.id !== editLoanId) { toast(`Ya debe a ${ownerName(active.owner)}. Una sola deuda activa.`); return false; }
+  const checkError = validateChecklist(amount, client, guarantee, guarantor, f, false);
+  if (checkError) { toast(checkError); return false; }
   if (amount > clientLimit(client) && guarantee !== "garantia_real") { toast("Supera su escalera sin garantía real en mano."); return false; }
-  if (req.needs.includes("fiador_o_garantia") && !["fiador", "garantia_mano", "garantia_real"].includes(guarantee)) {
-    toast("Desde RD$20,000: fiador solidario o garantía en mano."); return false;
-  }
-  if (req.needs.includes("garantia_real") && guarantee !== "garantia_real") {
-    toast("Más de RD$25,000 solo con garantía real en mano o notario."); return false;
-  }
   if (amount > ownerStats(currentUser).lendable) {
     toast(`Solo tienes ${money(ownerStats(currentUser).lendable)} disponible tras la reserva.`); return false;
   }
   busy = true;
   const modality = f.get("modality");
-  const loanRow = {
-    client_id: client.id, owner_id: currentUser, modality,
-    principal: amount, balance_capital: amount,
-    rate_monthly: Number(f.get("rate")), interest_method: f.get("method"),
-    term_months: modality === "nueva" ? (Number(f.get("term")) || 3) : null,
-    start_date: today(), next_due_date: addMonths(today(), 1),
-    guarantee_type: guarantee, guarantor_name: (f.get("guarantor") || "").trim() || null,
-    signed_papers: true, status: "pendiente"
-  };
-  loanRow.interest_pending = Math.round(amount * loanRow.rate_monthly / 100);
+  const term = modality === "nueva" ? (Number(f.get("term")) || 3) : null;
+  const rate = Number(f.get("rate"));
   const title = `Préstamo ${money(amount)} a ${client.name}`;
-  const detail = `${modality === "vieja" ? "Modalidad vieja" : `Modalidad nueva, ${loanRow.term_months} meses`} · interés ${loanRow.rate_monthly}% mensual ${loanRow.interest_method === "fijo" ? "fijo" : "sobre capital restante"} · garantía: ${guarantee}. Interés mensual aprox. ${money(loanRow.interest_pending)}.`;
+  const detail = `${modality === "vieja" ? "Modalidad vieja" : `Modalidad nueva, ${term} meses`} · interés ${rate}% mensual ${f.get("method") === "fijo" ? "fijo" : "sobre capital restante"} · semáforo ${client.traffic} · garantía: ${guarantee}. Interés mensual aprox. ${money(round2(amount * rate / 100))}.`;
+  const params = {
+    p_modality: modality, p_principal: amount, p_rate_monthly: rate,
+    p_interest_method: f.get("method"), p_term_months: term,
+    p_next_due_date: addMonths(today(), 1), p_guarantee_type: guarantee,
+    p_guarantor_name: guarantor || null,
+    p_guarantee_description: (f.get("guaranteeDescription") || "").trim() || null,
+    p_credit_checked_at: f.get("creditCheckedAt") || null,
+    p_cedula_photo: !!f.get("cedulaPhoto"),
+    p_references_confirmed: !!f.get("refsConfirmed"),
+    p_signed_papers: !!f.get("signed"),
+    p_title: title, p_detail: detail
+  };
   try {
-    const rpc = await sb.rpc("create_loan_request", {
-      p_client_id: loanRow.client_id, p_modality: modality, p_principal: amount,
-      p_rate_monthly: loanRow.rate_monthly, p_interest_method: loanRow.interest_method,
-      p_term_months: loanRow.term_months, p_next_due_date: loanRow.next_due_date,
-      p_guarantee_type: guarantee, p_guarantor_name: loanRow.guarantor_name,
-      p_interest_pending: loanRow.interest_pending, p_title: title, p_detail: detail
-    });
-    if (rpc.error && !rpcMissing(rpc.error)) throw rpc.error;
-    if (rpc.error) { // respaldo directo
-      const ins = await sb.from("loans").insert(loanRow).select().single();
-      if (ins.error) throw ins.error;
-      const ap = await sb.from("approvals").insert({
-        owner_id: currentUser, type: "prestamo", loan_id: ins.data.id, title, detail,
-        prepared_by: "Vera + Norma", verified_by: "Lumen verificó escalera, garantía y capital disponible"
-      });
-      if (ap.error) throw ap.error;
-      await writeAudit("Solicitud de préstamo creada", `${client.name} ${money(amount)}`);
-    }
+    const rpc = editLoanId
+      ? await sb.rpc("update_loan_request", { p_loan_id: editLoanId, ...params })
+      : await sb.rpc("create_loan_request", { p_client_id: client.id, ...params });
+    if (rpc.error) throw rpc.error;
     closeModal(); await refresh("aprobaciones"); toast("En tu lote de aprobación");
   } catch (e) {
     fail(e && e.code === "23505" ? "Ese cliente ya tiene una deuda activa" : "No se pudo crear el préstamo", e);
@@ -636,30 +892,140 @@ async function saveLoan(ev) {
   return false;
 }
 
+/* ---------- Carga inicial / cartera vieja ---------- */
+function loadExistingForm(clientId) {
+  if (!state.clients.length) return toast("Primero registra el cliente con su cédula en Clientes.");
+  const options = state.clients.map(c =>
+    `<option value="${c.id}" ${c.id === clientId ? "selected" : ""}>${esc(c.name)} · cédula ${esc(fmtCedula(c.cedula))}</option>`).join("");
+  const c0 = clientById(clientId) || state.clients[0];
+  openModal(`<h2>Cargar cartera vieja — deuda que ya existe</h2>
+    <p class="small muted">Para préstamos que diste antes de la app. Queda <b>activo de una vez</b>,
+    <b>sin descontar tu caja</b> y sin crear capital ficticio: ese dinero salió antes.
+    Tu caja se ajusta aparte con el capital que ya recuperaste.</p>
+    <form onsubmit="return saveExistingLoan(event)">
+      <label class="field">Cliente<select name="clientId" required onchange="loanClientPicked(this.form)">${options}</select></label>
+      <div class="form-grid">
+        <label class="field">Monto original (RD$)<input name="principal" type="number" min="100" step="100" required oninput="existingInterestHint(this.form)"></label>
+        <label class="field">Saldo capital HOY (RD$)<input name="balance" type="number" min="100" step="100" required oninput="existingInterestHint(this.form)"></label>
+        <label class="field">Interés acumulado A HOY (RD$)
+          <input name="interestAccumulated" type="number" min="0" step="1" required>
+          <span class="small muted">Incluyendo el período que vence en el próximo vencimiento.</span></label>
+        <label class="field">Interés mensual %<input name="rate" type="number" min="0" max="50" step="0.5" value="10" required oninput="existingInterestHint(this.form)"></label>
+        <label class="field">Modalidad
+          <select name="modality">
+            <option value="vieja">Vieja — interés mensual, sin mora</option>
+            <option value="nueva">Nueva — cuotas a plazo, mora suave</option>
+          </select></label>
+        <label class="field">Método de interés
+          <select name="method"><option value="restante">Sobre capital restante</option>
+          <option value="fijo">Fijo sobre monto inicial</option></select></label>
+        <label class="field">Fecha en que prestaste<input name="startDate" type="date" required oninput="existingInterestHint(this.form)"></label>
+        <label class="field">Próximo vencimiento<input name="nextDue" type="date" value="${addMonths(today(), 1)}" required oninput="existingInterestHint(this.form)"></label>
+        <label class="field">Plazo meses (si es nueva)<input name="term" type="number" min="1" max="36"></label>
+        <label class="field">Garantía / respaldo
+          <select name="guarantee">${guaranteeOptions("papeles")}</select></label>
+        <label class="field">Nombre del fiador (si aplica)<input name="guarantor"></label>
+      </div>
+      <div id="existing-hint"></div>
+      <label class="field">Historial resumido
+        <textarea name="history" rows="3" placeholder="Ej.: prestado en septiembre, ha pagado 3 meses de interés, abonó RD$2,000 al capital, se atrasó en noviembre…"></textarea></label>
+      ${checklistFields(c0)}
+      <label class="checkline"><input type="checkbox" name="signed" required>
+        <span>Hay papel firmado o acuerdo claro de esta deuda y acepto cargarla tal como está hoy.</span></label>
+      <button class="btn primary big">Cargar deuda existente</button>
+    </form>`, true);
+}
+function existingInterestHint(form) {
+  const el = document.getElementById("existing-hint");
+  if (!el) return;
+  const principal = Number(form.principal.value) || 0;
+  const balance = Number(form.balance.value) || 0;
+  const rate = Number(form.rate.value) || 0;
+  const monthly = round2((form.method.value === "fijo" ? principal : balance) * rate / 100);
+  let periods = 0;
+  if (form.startDate.value && form.nextDue.value) {
+    while (periods < 600 && addMonths(form.startDate.value, periods + 1) <= form.nextDue.value) periods++;
+  }
+  el.innerHTML = monthly ? `<div class="card good small">Interés de un mes: <b>${money(monthly)}</b>.
+    ${periods ? `Desde que prestaste hasta el próximo vencimiento hay ${periods} período(s): si no ha pagado interés, el acumulado sería aprox. <b>${money(monthly * periods)}</b>. Ajusta el acumulado a lo que de verdad debe hoy.` : ""}
+    De aquí en adelante la app suma un mes de interés por cada mes que pase sin pagar.</div>` : "";
+}
+async function saveExistingLoan(ev) {
+  ev.preventDefault();
+  if (busy) return false;
+  const f = new FormData(ev.target);
+  const client = clientById(f.get("clientId"));
+  const balance = Number(f.get("balance"));
+  const guarantee = f.get("guarantee");
+  const guarantor = (f.get("guarantor") || "").trim();
+  if (activeLoanOfClient(client.id)) { toast("Ese cliente ya tiene una deuda activa en la app."); return false; }
+  const checkError = validateChecklist(balance, client, guarantee, guarantor, f, true);
+  if (checkError) { toast(checkError); return false; }
+  const ok = await confirmAction("Cargar deuda vieja",
+    `${client.name}: saldo ${money(balance)} + interés acumulado ${money(Number(f.get("interestAccumulated")))}. ` +
+    "Queda activa sin descontar tu caja. Revisa que los números sean los de hoy.",
+    "Sí, cargar");
+  if (!ok) return false;
+  busy = true;
+  try {
+    const rpc = await sb.rpc("load_existing_loan", {
+      p_client_id: client.id, p_modality: f.get("modality"),
+      p_principal: Number(f.get("principal")), p_balance: balance,
+      p_interest_accumulated: Number(f.get("interestAccumulated")),
+      p_rate_monthly: Number(f.get("rate")), p_interest_method: f.get("method"),
+      p_term_months: f.get("term") ? Number(f.get("term")) : null,
+      p_start_date: f.get("startDate"), p_next_due_date: f.get("nextDue"),
+      p_guarantee_type: guarantee, p_guarantor_name: guarantor || null,
+      p_guarantee_description: (f.get("guaranteeDescription") || "").trim() || null,
+      p_credit_checked_at: f.get("creditCheckedAt") || null,
+      p_cedula_photo: !!f.get("cedulaPhoto"),
+      p_references_confirmed: !!f.get("refsConfirmed"),
+      p_signed_papers: !!f.get("signed"),
+      p_history_summary: (f.get("history") || "").trim() || null
+    });
+    if (rpc.error) throw rpc.error;
+    closeModal(); await refresh("prestamos");
+    toast("Cartera cargada. Tu caja no se tocó.");
+  } catch (e) { fail("No se pudo cargar la deuda", e); }
+  busy = false;
+  return false;
+}
+
+/* Un UUID por intento, persistido en este móvil: se reutiliza al reabrir,
+   reintentar o recargar tras un fallo, hasta que el pago entra. */
+const pendingPayKeys = (() => { try { return JSON.parse(localStorage.getItem("pc_pay_keys") || "{}"); } catch (e) { return {}; } })();
+function savePayKeys() { try { localStorage.setItem("pc_pay_keys", JSON.stringify(pendingPayKeys)); } catch (e) {} }
 function payForm(loanId) {
   const l = loanById(loanId); const c = clientById(l.clientId);
   const mora = moraDue(l);
-  const suggested = mora + l.interestPending + (l.modality === "nueva" && l.term ? Math.ceil(l.principal / l.term) : 0);
+  const interest = effectiveInterest(l);
+  const suggested = mora + interest + (l.modality === "nueva" && l.term ? Math.ceil(l.principal / l.term) : 0);
+  const capped = Math.min(suggested, mora + interest + l.balance);
   openModal(`<h2>Registrar pago — Clara</h2>
     <p class="small muted">${esc(c.name)} · capital de ${esc(ownerName(l.owner))}${l.owner !== currentUser ? ` · registras tú ayudando en Cobros` : ""}</p>
     <table>
       <tr><td>Mora debida</td><td>${money(mora)}</td></tr>
-      <tr><td>Interés pendiente</td><td>${money(l.interestPending)}</td></tr>
+      <tr><td>Interés acumulado a hoy</td><td>${money(interest)}</td></tr>
       <tr><td>Saldo capital</td><td>${money(l.balance)}</td></tr>
+      <tr><td><b>Deuda total hoy</b></td><td><b>${money(mora + interest + l.balance)}</b></td></tr>
     </table>
     <form onsubmit="return savePayment(event,'${l.id}')">
+      <input type="hidden" name="idempotencyKey" value="${pendingPayKeys[loanId] || (pendingPayKeys[loanId] = newIdempotencyKey(), savePayKeys(), pendingPayKeys[loanId])}">
       <label class="field">Monto recibido (RD$)
-        <input name="amount" type="number" min="1" step="1" value="${suggested || ""}" required oninput="paySplit('${l.id}', this.value)"></label>
+        <input name="amount" type="number" min="0.01" step="0.01" value="${capped || ""}" required oninput="paySplit('${l.id}', this.value)"></label>
       <div id="pay-split" class="card small"></div>
-      <p class="small muted">Reparto de Clara: primero mora, luego interés, luego capital. Del interés, mitad a capital y mitad personal de ${esc(ownerName(l.owner))}. Ningún pago se borra: se anula con motivo.</p>
+      <p class="small muted">Reparto de Clara: primero mora, luego interés acumulado, luego capital.
+      Del interés, mitad a capital y mitad personal de ${esc(ownerName(l.owner))}.
+      Si tocas dos veces o el otro móvil registra lo mismo, la clave de idempotencia evita duplicarlo.
+      Ningún pago se borra: el dueño lo anula con motivo y se revierte todo.</p>
       <button class="btn primary big">Registrar y generar recibo</button>
     </form>`);
-  paySplit(loanId, suggested);
+  paySplit(loanId, capped);
 }
 function splitPayment(l, amount) {
   let rest = Math.max(0, Number(amount) || 0);
   const mora = Math.min(rest, moraDue(l)); rest -= mora;
-  const interest = Math.min(rest, l.interestPending); rest -= interest;
+  const interest = Math.min(rest, effectiveInterest(l)); rest -= interest;
   const capital = Math.min(rest, l.balance); rest -= capital;
   return { mora, interest, capital, extra: rest };
 }
@@ -667,80 +1033,74 @@ function paySplit(loanId, amount) {
   const l = loanById(loanId); const s = splitPayment(l, amount);
   const el = document.getElementById("pay-split");
   if (el) el.innerHTML = `<b>Reparto:</b> mora ${money(s.mora)} · interés ${money(s.interest)} · capital ${money(s.capital)}` +
-    (s.extra ? `<br><span class="amber">Sobran ${money(s.extra)} sobre la deuda total.</span>` : "");
+    (s.extra ? `<br><span class="amber">Sobran ${money(s.extra)} sobre la deuda total de hoy.</span>` : "");
 }
 async function savePayment(ev, loanId) {
   ev.preventDefault();
   if (busy) return false;
   const l = loanById(loanId);
-  const amount = Number(new FormData(ev.target).get("amount"));
+  const f = new FormData(ev.target);
+  const amount = Number(f.get("amount"));
   const s = splitPayment(l, amount);
-  if (s.extra > 0) { toast("El monto supera mora + interés + capital."); return false; }
+  if (s.extra > 0) { toast("El monto supera mora + interés acumulado + capital."); return false; }
+  const ok = await confirmAction("Registrar pago",
+    `${money(amount)} de ${clientById(l.clientId).name}: mora ${money(s.mora)}, interés ${money(s.interest)}, capital ${money(s.capital)}. Entra a la caja de ${ownerName(l.owner)}.`,
+    "Sí, registrar");
+  if (!ok) return false;
   busy = true;
   try {
-    let receipt = nextReceipt();
-    let paymentId = null;
-    for (let attempt = 0; attempt < 3 && !paymentId; attempt++) {
-      const rpc = await sb.rpc("register_payment", {
-        p_loan_id: loanId, p_amount: amount, p_mora: s.mora,
-        p_interest: s.interest, p_capital: s.capital, p_receipt: receipt
-      });
-      if (!rpc.error) { paymentId = rpc.data; break; }
-      if (rpcMissing(rpc.error)) { paymentId = await directPayment(l, amount, s, receipt); break; }
-      if (rpc.error.code === "23505") { await loadData(); receipt = nextReceipt(); continue; }
-      throw rpc.error;
-    }
+    const rpc = await sb.rpc("register_payment", {
+      p_loan_id: loanId, p_amount: amount, p_mora: s.mora,
+      p_interest: s.interest, p_capital: s.capital,
+      p_idempotency_key: f.get("idempotencyKey")
+    });
+    if (rpc.error) throw rpc.error;
+    delete pendingPayKeys[loanId]; savePayKeys();
     closeModal();
     await refresh();
-    const p = state.payments.find(x => x.receipt === receipt);
+    const p = state.payments.find(x => x.id === rpc.data) ||
+      state.payments.find(x => x.idempotencyKey === f.get("idempotencyKey"));
     if (p) showReceipt(p.id); else toast("Pago registrado");
   } catch (e) { fail("No se pudo registrar el pago", e); }
   busy = false;
   return false;
 }
-/* Respaldo sin RPC: con RLS, el dueño actualiza préstamo y caja; si registra
-   el otro dueño ayudando, el pago queda insertado con registered_by y el
-   saldo/caja se ajustan al ejecutar supabase/fase2-rpc.sql (ver README). */
-async function directPayment(l, amount, s, receipt) {
-  const ins = await sb.from("payments").insert({
-    loan_id: l.id, owner_id: l.owner, registered_by: currentUser, paid_at: today(),
-    amount, mora_part: s.mora, interest_part: s.interest, capital_part: s.capital,
-    receipt_number: receipt
-  }).select().single();
-  if (ins.error) throw ins.error;
-  if (l.owner !== currentUser) {
-    toast("Pago registrado ayudando en Cobros. El saldo y la caja del dueño se ajustan con el RPC de fase 2.");
-    await writeAudit(`Registró pago ${money(amount)} ayudando en Cobros`, receipt);
-    return ins.data.id;
-  }
-  const newBalance = l.balance - s.capital;
-  let newInterest = l.interestPending - s.interest;
-  let nextDue = l.nextDue, moraPaid = (l.moraPaid || 0) + s.mora, moraForgiven = l.moraForgiven || 0;
-  let status = l.status;
-  if (newBalance <= 0 && newInterest <= 0) {
-    status = "saldado";
-    const c = clientById(l.clientId);
-    if (c) await sb.from("clients").update({ loans_completed: (c.completed || 0) + 1 }).eq("id", c.id);
-  } else if (newInterest <= 0) {
-    nextDue = addMonths(l.nextDue, 1); moraPaid = 0; moraForgiven = 0;
-    newInterest = monthlyInterest({ ...l, balance: newBalance });
-  }
-  const lu = await sb.from("loans").update({
-    balance_capital: newBalance, interest_pending: newInterest, next_due_date: nextDue,
-    mora_paid: moraPaid, mora_forgiven: moraForgiven, status
-  }).eq("id", l.id).select();
-  if (lu.error) throw lu.error;
-  const pu = await sb.from("profiles").update({
-    cash_available: cashOf(currentUser).available + s.capital + s.interest / 2 + s.mora,
-    personal_accumulated: cashOf(currentUser).personal + s.interest / 2
-  }).eq("id", currentUser).select();
-  if (pu.error) throw pu.error;
-  await writeAudit(`Registró pago ${money(amount)}`, `${clientById(l.clientId)?.name || ""} · ${receipt}`);
-  return ins.data.id;
+function voidPaymentForm(paymentId) {
+  const p = state.payments.find(x => x.id === paymentId);
+  if (!p) return;
+  const l = loanById(p.loanId); const c = l ? clientById(l.clientId) : null;
+  openModal(`<h2>Anular pago ${esc(p.receipt)}</h2>
+    <p class="small">${money(p.amount)} de ${esc(c ? c.name : "?")} · ${fmtDate(p.date)}<br>
+    Capital ${money(p.capital)} · interés ${money(p.interest)} · mora ${money(p.mora)}</p>
+    <p class="small muted">La anulación revierte todo: saldo, interés acumulado, tu caja, tu parte
+    personal, mora y escalera si ese pago saldó el préstamo. El recibo queda marcado ANULADO,
+    nunca se borra. Solo se puede anular el pago más reciente del préstamo.</p>
+    <form onsubmit="return voidPayment(event,'${p.id}')">
+      <label class="field">Motivo de la anulación
+        <input name="reason" required placeholder="Ej.: monto digitado mal, era RD$2,000"></label>
+      <button class="btn danger big">Anular y revertir</button>
+    </form>`);
+}
+async function voidPayment(ev, paymentId) {
+  ev.preventDefault();
+  if (busy) return false;
+  const reason = new FormData(ev.target).get("reason").trim();
+  const ok = await confirmAction("Anular pago",
+    "Se revierte el dinero completo y el préstamo vuelve a como estaba antes de ese pago.",
+    "Sí, anular");
+  if (!ok) return false;
+  busy = true;
+  try {
+    const rpc = await sb.rpc("void_payment", { p_payment_id: paymentId, p_reason: reason });
+    if (rpc.error) throw rpc.error;
+    closeModal(); await refresh("caja"); toast("Pago anulado y revertido");
+  } catch (e) { fail("No se pudo anular", e); }
+  busy = false;
+  return false;
 }
 /* ---------- Clara: recibo formal imprimible / PDF ---------- */
 function receiptDocumentHtml(p, l, c) {
-  const saldo = l ? l.balance + l.interestPending : 0;
+  const saldo = l ? l.balance + effectiveInterest(l) : 0;
   const modalidad = !l ? "—" : l.modality === "vieja"
     ? "Modalidad vieja · sin cuota fija · sin mora"
     : `Modalidad nueva · plazo ${l.term || "—"} mes(es) · interés ${l.rate}% mensual ${l.method === "fijo" ? "fijo" : "sobre capital restante"}`;
@@ -773,7 +1133,7 @@ function receiptDocumentHtml(p, l, c) {
     <table>
       <tr><td>Préstamo</td><td>${l ? `Capital original ${money(l.principal)} · ${esc(modalidad)}` : "—"}</td></tr>
       <tr><td>Saldo de capital pendiente</td><td>${money(l ? l.balance : 0)}</td></tr>
-      <tr><td>Interés pendiente</td><td>${money(l ? l.interestPending : 0)}</td></tr>
+      <tr><td>Interés acumulado pendiente</td><td>${money(l ? effectiveInterest(l) : 0)}</td></tr>
       <tr><td><b>Saldo pendiente tras el pago</b></td>
         <td><b>${l && l.status === "saldado" ? money(0) + " · Préstamo saldado" : money(saldo)}</b></td></tr>
       ${l && l.status !== "saldado" ? `<tr><td>Próximo vencimiento</td><td>${fmtDate(l.nextDue)}</td></tr>` : ""}
@@ -810,16 +1170,16 @@ function showReceipt(paymentId) {
 function copyReceipt(paymentId) {
   const p = state.payments.find(x => x.id === paymentId);
   const l = loanById(p.loanId); const c = clientById(l.clientId);
-  const text = `Polanco Capital\nRecibo ${p.receipt} · ${fmtDate(p.date)}\nRecibido: ${money(p.amount)} de ${c.name}.\nTu saldo pendiente queda en ${money(l.balance + l.interestPending)}. Gracias.`;
+  const text = `Polanco Capital\nRecibo ${p.receipt} · ${fmtDate(p.date)}\nRecibido: ${money(p.amount)} de ${c.name}.\nTu saldo pendiente queda en ${money(l.balance + effectiveInterest(l))}. Gracias.`;
   if (navigator.clipboard) navigator.clipboard.writeText(text).then(() => toast("Recibo copiado"));
   else toast(text);
 }
 function reminder(loanId) {
   const l = loanById(loanId); const c = clientById(l.clientId);
   const late = daysBetween(l.nextDue, today());
-  const cuota = l.interestPending + (l.modality === "nueva" && l.term ? Math.ceil(l.principal / l.term) : 0) + moraDue(l);
+  const cuota = effectiveInterest(l) + (l.modality === "nueva" && l.term ? Math.ceil(l.principal / l.term) : 0) + moraDue(l);
   const text = late > 3
-    ? `Hola ${c.name}, tu cuota venció el ${fmtDate(l.nextDue)} y tu saldo es ${money(l.balance + l.interestPending + moraDue(l))}. Si tuviste un inconveniente, dime qué día puedes abonar y lo dejamos anotado.`
+    ? `Hola ${c.name}, tu cuota venció el ${fmtDate(l.nextDue)} y tu saldo es ${money(l.balance + effectiveInterest(l) + moraDue(l))}. Si tuviste un inconveniente, dime qué día puedes abonar y lo dejamos anotado.`
     : `Hola ${c.name}, te recuerdo que tu cuota de ${money(cuota)} vence el ${fmtDate(l.nextDue)}. Cualquier cosa me avisas. Gracias.`;
   openModal(`<h2>Mensaje de Rosa</h2>
     <div class="card">${esc(text)}</div>
@@ -835,17 +1195,14 @@ async function forgiveMora(loanId) {
   if (l.owner !== currentUser) return toast("Solo el dueño perdona la mora de su préstamo.");
   const mora = moraDue(l);
   if (!mora || busy) return;
+  const ok = await confirmAction("Perdonar mora",
+    `Perdonas ${money(mora)} de mora a ${clientById(l.clientId).name}. Queda registrado en auditoría.`,
+    "Sí, perdonar");
+  if (!ok) return;
   busy = true;
   try {
     const rpc = await sb.rpc("forgive_mora", { p_loan_id: loanId, p_amount: mora });
-    if (rpc.error && !rpcMissing(rpc.error)) throw rpc.error;
-    if (rpc.error) {
-      const upd = await sb.from("loans")
-        .update({ mora_forgiven: (l.moraForgiven || 0) + mora }).eq("id", loanId).select();
-      if (upd.error) throw upd.error;
-      if (!upd.data.length) throw new Error("RLS no permitió perdonar esta mora");
-      await writeAudit(`Perdonó mora ${money(mora)}`, clientById(l.clientId)?.name || "");
-    }
+    if (rpc.error) throw rpc.error;
     await refresh();
     toast(`Mora de ${money(mora)} perdonada y registrada`);
   } catch (e) { fail("No se pudo perdonar la mora", e); }
@@ -853,20 +1210,96 @@ async function forgiveMora(loanId) {
 }
 async function adjustCash(ev) {
   ev.preventDefault();
-  if (busy) return false; busy = true;
+  if (busy) return false;
   const f = new FormData(ev.target);
   const amount = Number(f.get("amount"));
+  const reason = f.get("reason").trim();
+  const ok = await confirmAction("Ajustar tu caja",
+    `Tu caja pasa de ${money(cashOf(currentUser).available)} a ${money(amount)}. Motivo: ${reason}`,
+    "Sí, guardar");
+  if (!ok) return false;
+  busy = true;
   try {
-    const upd = await sb.from("profiles")
-      .update({ cash_available: amount }).eq("id", currentUser).select();
-    if (upd.error) throw upd.error;
-    if (!upd.data.length) throw new Error("RLS no permitió ajustar tu caja");
-    await writeAudit(`Ajustó su caja a ${money(amount)}`, f.get("reason").trim());
+    const rpc = await sb.rpc("adjust_cash", { p_amount: amount, p_reason: reason });
+    if (rpc.error) throw rpc.error;
     await refresh("caja");
     toast("Caja actualizada");
   } catch (e) { fail("No se pudo ajustar la caja", e); }
   busy = false;
   return false;
+}
+
+/* ---------- Respaldo exportable (JSON + CSV) ---------- */
+function downloadFile(name, content, type) {
+  const blob = new Blob([content], { type: type || "application/octet-stream" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url; a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+}
+async function fetchBackupData() {
+  const tables = ["owner_directory", "profiles", "clients", "loans", "guarantees", "payments",
+    "approvals", "partner_loans", "audit_log"]; /* profiles/audit/approvals: RLS devuelve solo lo mío */
+  const out = {};
+  for (const t of tables) {
+    const { data, error } = await sb.from(t).select("*");
+    if (error) throw error;
+    out[t] = data;
+  }
+  return out;
+}
+function buildBackupJson(data, exportedBy) {
+  return JSON.stringify({
+    app: "Polanco Capital", version: "fase4",
+    exported_at: new Date().toISOString(), exported_by: exportedBy || null,
+    note: "Respaldo completo. Guardar fuera del móvil. Contiene datos de clientes: tratar como privado.",
+    data
+  }, null, 2);
+}
+function toCsv(rows) {
+  if (!rows || !rows.length) return "";
+  const cols = [...new Set(rows.flatMap(r => Object.keys(r)))];
+  const cell = v => {
+    if (v === null || v === undefined) return "";
+    const t = String(v);
+    return /[",\n]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t;
+  };
+  return [cols.join(",")].concat(rows.map(r => cols.map(c => cell(r[c])).join(","))).join("\n");
+}
+async function exportBackup() {
+  if (busy) return;
+  const ok = await confirmAction("Exportar respaldo",
+    "Se descarga un JSON con clientes, préstamos y pagos de los dos, y TU caja, TUS aprobaciones y TU auditoría (la caja del otro es privada). " +
+    "Guárdalo fuera del móvil: correo, nube o computadora. Contiene datos privados de clientes.",
+    "Descargar respaldo");
+  if (!ok) return;
+  busy = true;
+  try {
+    const data = await fetchBackupData();
+    downloadFile(`polanco-capital-respaldo-${today()}.json`,
+      buildBackupJson(data, ownerName(currentUser)), "application/json");
+    try { localStorage.setItem("pc_last_export_" + currentUser, today()); } catch (e) {}
+    await writeAudit("Exportó respaldo JSON", today());
+    render();
+    toast("Respaldo descargado. Guárdalo fuera del móvil.");
+  } catch (e) { fail("No se pudo exportar", e); }
+  busy = false;
+}
+async function exportCsvs() {
+  if (busy) return;
+  busy = true;
+  try {
+    const data = await fetchBackupData();
+    for (const t of ["clients", "loans", "payments"]) {
+      downloadFile(`polanco-capital-${t}-${today()}.csv`, toCsv(data[t]), "text/csv");
+    }
+    try { localStorage.setItem("pc_last_export_" + currentUser, today()); } catch (e) {}
+    await writeAudit("Exportó CSV", today());
+    render();
+    toast("CSV descargados: clientes, préstamos y pagos.");
+  } catch (e) { fail("No se pudo exportar CSV", e); }
+  busy = false;
 }
 /* ---------- Norma: generador de pagarés (dos papeles) ---------- */
 function numeroALetras(n) {
@@ -906,9 +1339,9 @@ function montoEnLetras(n) {
   return letras.charAt(0).toUpperCase() + letras.slice(1) + " pesos dominicanos";
 }
 function addDays(dateStr, days) {
-  const d = new Date(dateStr + "T12:00:00");
-  d.setDate(d.getDate() + days);
-  return d.toISOString().slice(0, 10);
+  const [y, m, d] = String(dateStr).slice(0, 10).split("-").map(Number);
+  const t = new Date(Date.UTC(y, m - 1, d + days));
+  return t.toISOString().slice(0, 10);
 }
 /* Tabla de cuotas: capital en partes iguales + interés fijo o sobre restante.
    Frecuencia mensual (interés completo), quincenal (mitad) o semanal (cuarta parte). */
@@ -922,7 +1355,7 @@ function cuotaSchedule({ principal, rate, method, termMonths, frequency, firstDu
   for (let i = 0; i < count; i++) {
     const capital = i === count - 1 ? balance : capitalBase;
     const base = method === "fijo" ? principal : balance;
-    const interest = Math.round(base * periodRate / 100);
+    const interest = round2(base * periodRate / 100);
     const date = frequency === "mensual" ? addMonths(firstDue, i)
       : addDays(firstDue, i * (frequency === "quincenal" ? 15 : 7));
     rows.push({ n: i + 1, date, capital, interest, total: capital + interest, balanceAfter: balance - capital });
@@ -959,7 +1392,7 @@ function openPagareForm(prefillClientId) {
         <select name="clientId" onchange="pagareClientPicked(this.form)">${clientOptions}</select></label>
       <div class="form-grid">
         <label class="field">Nombre del cliente / deudor<input name="clientName" required placeholder="Nombre completo"></label>
-        <label class="field">Cédula del cliente<input name="clientCedula" placeholder="000-0000000-0"></label>
+        <label class="field">Cédula del cliente (obligatoria)<input name="clientCedula" required inputmode="numeric" placeholder="000-0000000-0"></label>
         <label class="field">Teléfono / WhatsApp<input name="clientPhone" inputmode="tel"></label>
         <label class="field">Dirección (domicilio de notificaciones)<input name="clientAddress"></label>
         <label class="field">Monto del préstamo (RD$)<input name="amount" type="number" min="100" step="100" required
@@ -1004,6 +1437,7 @@ function pagareClientPicked(form) {
   const c = clientById(form.clientId.value);
   if (!c) return;
   form.clientName.value = c.name || "";
+  form.clientCedula.value = fmtCedula(c.cedula) === "—" ? "" : fmtCedula(c.cedula);
   form.clientPhone.value = c.phone || "";
   form.clientAddress.value = c.address || "";
   form.refs.value = c.refs || "";
@@ -1021,6 +1455,12 @@ function generatePagare(ev) {
   const amount = Number(f.get("amount"));
   const guarantee = f.get("guarantee");
   const guarantorName = (f.get("guarantorName") || "").trim();
+  if (normalizeCedula(f.get("clientCedula")).length !== 11) {
+    toast("Cédula del cliente obligatoria: 11 dígitos para los dos papeles."); return false;
+  }
+  if (["garantia_mano","garantia_real"].includes(guarantee) && !(f.get("guaranteeDetail") || "").trim()) {
+    toast("Describe la garantía que queda en custodia."); return false;
+  }
   if (amount > 25000 && guarantee !== "garantia_real") {
     toast("Más de RD$25,000 solo con garantía real en mano o notario."); return false;
   }
@@ -1516,7 +1956,7 @@ function chatContext() {
   return {
     name: firstName,
     callName: firstName === "Mapache" ? "jefe" : firstName,
-    hour: new Date().getHours(),
+    hour: hourDO(),
     turn: state.chat.length,
     pending: state.approvals.filter(a => a.owner === currentUser && a.status === "pendiente").length,
     overdue: s.overdue.length,
@@ -1648,7 +2088,8 @@ document.getElementById("set-password-form").addEventListener("submit", async ev
 document.getElementById("user-chip").addEventListener("click", () => {
   if (confirm("¿Cerrar sesión en este móvil?")) signOut();
 });
-document.querySelectorAll(".tab").forEach(b => b.addEventListener("click", () => go(b.dataset.tab)));
+document.querySelectorAll(".tab").forEach(b => b.addEventListener("click", () =>
+  b.dataset.tab === "mas" ? openMas() : go(b.dataset.tab)));
 document.getElementById("modal-close").addEventListener("click", closeModal);
 document.getElementById("modal").addEventListener("click", e => { if (e.target.id === "modal") closeModal(); });
 
