@@ -6,7 +6,7 @@
    - API de Supabase (otro origen): nunca se intercepta ni se cachea.
    - skipWaiting + clients.claim: la versión nueva toma control de inmediato,
      sin esperar a que se cierren todas las pestañas. */
-const CACHE = "polancocapital-v11";
+const CACHE = "polancocapital-v12";
 const ASSETS = ["./", "index.html", "styles.css", "app.js", "config.js", "manifest.json", "icon.png"];
 
 self.addEventListener("install", event => {

@@ -297,6 +297,7 @@ function loanCard(l, showPay) {
       <button class="btn primary small" onclick="payForm('${l.id}')">Registrar pago</button>
       <button class="btn small" onclick="reminder('${l.id}')">Mensaje de Rosa</button>
       ${mora > 0 && l.owner === currentUser ? `<button class="btn ghost small" onclick="forgiveMora('${l.id}')">Perdonar mora</button>` : ""}
+      ${l.owner === currentUser ? `<button class="btn ghost small" onclick="correctLoanForm('${l.id}')">Corregir deuda</button>` : ""}
     </div>` : ""}
   </div>`;
 }
@@ -1100,6 +1101,88 @@ async function voidPayment(ev, paymentId) {
   busy = false;
   return false;
 }
+/* Corregir deuda activa: solo para errores de escritura al crear/cargar.
+   No mueve dinero ni toca pagos/caja; queda en auditoría antes→después.
+   No cambia los papeles firmados: si lo pactado cambia, papel nuevo. */
+function correctLoanForm(loanId) {
+  const l = loanById(loanId);
+  if (!l || l.owner !== currentUser || l.status !== "activo") return;
+  const c = clientById(l.clientId);
+  openModal(`<h2>Corregir deuda — ${esc(c ? c.name : "?")}</h2>
+    <p class="small muted">Solo para corregir un <b>error de escritura</b> al crear o cargar
+    la deuda. Queda registrado en auditoría con el antes y el después, y no toca los pagos
+    ya registrados ni tu caja. <b>No cambia los papeles firmados</b>: si lo pactado con el
+    cliente cambia, eso es un acuerdo nuevo con papel nuevo, no una corrección.</p>
+    <form onsubmit="return saveCorrectLoan(event,'${l.id}')">
+      <div class="form-grid">
+        <label class="field">Monto original (RD$)
+          <input name="principal" type="number" min="0.01" step="0.01" value="${l.principal}" required></label>
+        <label class="field">Saldo capital HOY (RD$)
+          <input name="balance" type="number" min="0" step="0.01" value="${l.balance}" required></label>
+        <label class="field">Interés acumulado A HOY (RD$)
+          <input name="interestPending" type="number" min="0" step="0.01" value="${round2(effectiveInterest(l))}" required>
+          <span class="small muted">Incluyendo el período que vence en el próximo vencimiento.</span></label>
+        <label class="field">Interés mensual %
+          <input name="rate" type="number" min="0" max="50" step="0.5" value="${l.rate}" required></label>
+        <label class="field">Método de interés
+          <select name="method">
+            <option value="restante" ${l.method === "restante" ? "selected" : ""}>Sobre capital restante</option>
+            <option value="fijo" ${l.method === "fijo" ? "selected" : ""}>Fijo sobre monto inicial</option>
+          </select></label>
+        <label class="field">Modalidad
+          <select name="modality">
+            <option value="vieja" ${l.modality === "vieja" ? "selected" : ""}>Vieja — interés mensual, sin mora</option>
+            <option value="nueva" ${l.modality === "nueva" ? "selected" : ""}>Nueva — cuotas a plazo, mora suave</option>
+          </select></label>
+        <label class="field">Plazo meses (si es nueva)
+          <input name="term" type="number" min="1" max="36" value="${l.term || ""}"></label>
+        <label class="field">Próximo vencimiento
+          <input name="nextDue" type="date" value="${l.nextDue}" required></label>
+      </div>
+      <label class="field">Motivo de la corrección
+        <input name="reason" required placeholder="Ej.: cargué saldo RD$8,000 y era RD$6,000"></label>
+      <p class="small muted">Saldo e interés en cero no se acepta: eso es saldar, y se hace
+      registrando el pago final para que Clara emita el recibo.</p>
+      <button class="btn primary big">Corregir deuda</button>
+    </form>`, true);
+}
+async function saveCorrectLoan(ev, loanId) {
+  ev.preventDefault();
+  if (busy) return false;
+  const l = loanById(loanId);
+  const f = new FormData(ev.target);
+  const principal = Number(f.get("principal"));
+  const balance = Number(f.get("balance"));
+  const interestPending = Number(f.get("interestPending"));
+  const reason = (f.get("reason") || "").trim();
+  if (!reason) { toast("La corrección necesita motivo."); return false; }
+  if (balance > principal) { toast("El saldo no puede superar el monto original."); return false; }
+  if (balance === 0 && interestPending === 0) {
+    toast("Saldo e interés en cero es saldar: registra el pago final."); return false;
+  }
+  const ok = await confirmAction("Corregir deuda",
+    `${clientById(l.clientId).name}: saldo ${money(l.balance)} → ${money(balance)}, ` +
+    `interés acumulado ${money(effectiveInterest(l))} → ${money(interestPending)}. ` +
+    "Queda en auditoría con tu motivo. No se tocan pagos ni caja, y no cambia los papeles firmados.",
+    "Sí, corregir");
+  if (!ok) return false;
+  busy = true;
+  try {
+    const rpc = await sb.rpc("correct_loan", {
+      p_loan_id: loanId, p_principal: principal, p_balance: balance,
+      p_interest_pending: interestPending, p_rate_monthly: Number(f.get("rate")),
+      p_interest_method: f.get("method"), p_modality: f.get("modality"),
+      p_term_months: f.get("term") ? Number(f.get("term")) : null,
+      p_next_due_date: f.get("nextDue"), p_reason: reason
+    });
+    if (rpc.error) throw rpc.error;
+    closeModal(); await refresh("prestamos");
+    toast("Deuda corregida y registrada en auditoría.");
+  } catch (e) { fail("No se pudo corregir la deuda", e); }
+  busy = false;
+  return false;
+}
+
 /* ---------- Clara: recibo formal imprimible / PDF ---------- */
 function receiptDocumentHtml(p, l, c) {
   const saldo = l ? l.balance + effectiveInterest(l) : 0;
